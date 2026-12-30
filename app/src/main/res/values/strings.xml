@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">SkitLauncher</string>
+    <string name="larpfast_enabled">LarpFast</string>
+    <string name="larpfast_description">Show app icon splash before opening</string>
+    <string name="animation_duration">Animation duration</string>
+    <string name="duration_ms">%d ms</string>
+    <string name="settings">Settings</string>
+    <string name="all_apps">All apps</string>
+    <string name="search_apps">Search apps</string>
+    <string name="dock_apps">Dock apps</string>
+    <string name="about">SkitLauncher v1.0\nNo ads. No tracking. Fully private.</string>
+</resources>

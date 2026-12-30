@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Bubblegum theme palette -->
+    <color name="bubblegum_primary">#F472B6</color>
+    <color name="bubblegum_secondary">#FBCFE8</color>
+    <color name="bubblegum_accent">#EC4899</color>
+    <color name="bubblegum_surface">#FFF1F5</color>
+    <color name="bubblegum_background">#FFF5F7</color>
+    <color name="bubblegum_on_primary">#FFFFFF</color>
+    <color name="bubblegum_on_surface">#1F1B1D</color>
+    <color name="bubblegum_glass">#CCFFFFFF</color>
+    <color name="bubblegum_glass_border">#33F472B6</color>
+
+    <!-- Transparent for overlay activities -->
+    <color name="transparent">#00000000</color>
+    <color name="scrim">#66000000</color>
+</resources>
