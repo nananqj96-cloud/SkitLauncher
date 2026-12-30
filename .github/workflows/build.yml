@@ -19,27 +19,10 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Build Debug
-        id: build
-        continue-on-error: true
+      - name: Build Debug APK
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --stacktrace 2>&1 | tee build.log
-          echo "EXIT_CODE=${PIPESTATUS[0]}" >> $GITHUB_OUTPUT
-
-      - name: Show errors
-        if: steps.build.outputs.EXIT_CODE != '0'
-        run: |
-          # Extract error lines and output as GitHub annotations
-          while IFS= read -r line; do
-            echo "::error::$line"
-          done < <(grep -iE "^e: |error:|FAILED|Exception" build.log | tail -30)
-          # Also output last 50 lines as notice
-          echo "::notice::Build log tail:"
-          tail -50 build.log | while IFS= read -r line; do
-            echo "::notice::$line"
-          done
-          exit 1
+          ./gradlew assembleDebug
 
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
@@ -47,7 +30,7 @@ jobs:
           name: SkitLauncher-debug
           path: app/build/outputs/apk/debug/app-debug.apk
 
-      - name: Build Release
+      - name: Build Release APK
         run: ./gradlew assembleRelease
 
       - name: Upload Release APK
