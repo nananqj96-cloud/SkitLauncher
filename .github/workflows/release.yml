@@ -26,13 +26,14 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleDebug
 
-      - name: Build Release APK
+      - name: Build Release APK (signed)
         run: ./gradlew assembleRelease
 
       - name: Prepare APK files
         run: |
           cp app/build/outputs/apk/debug/app-debug.apk SkitLauncher-debug.apk
-          cp app/build/outputs/apk/release/app-release-unsigned.apk SkitLauncher-release.apk
+          cp app/build/outputs/apk/release/app-release.apk SkitLauncher-release.apk
+          ls -lh *.apk
 
       - name: Create Release
         uses: softprops/action-gh-release@v2
@@ -42,18 +43,19 @@ jobs:
             SkitLauncher-release.apk
           generate_release_notes: true
           body: |
-            ## SkitLauncher v1.0.0
+            ## SkitLauncher
 
             Bubblegum-themed Android launcher with LarpFast.
 
-            ### Features
-            - Bubblegum pink theme with liquid glass dock
-            - LarpFast: HyperOS-inspired app launch animation
-            - Parallel open/close sessions
-            - Customizable animation duration (100-2000ms)
-            - Swipe-up app drawer with search
-            - No ads, no tracking, fully private
+            Both APKs are signed and installable. Install the debug APK.
+            After installing, press Home and select SkitLauncher.
 
-            ### Downloads
-            - `SkitLauncher-debug.apk` — debug build (installable directly)
-            - `SkitLauncher-release.apk` — release build (unsigned)
+            ### Features
+            - Bubblegum pink theme, liquid glass dock, rounded corners
+            - LarpFast: HyperOS-style app launch animation
+            - Tap an app icon → zoom animation → app opens
+            - Swipe down to cancel, or tap to dismiss
+            - Customizable duration (100-2000ms) in Settings
+            - Multiple apps can launch simultaneously
+            - Swipe up for all apps with search
+            - No ads, no tracking, no internet permission

@@ -41,6 +41,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class LarpFastActivity : Activity() {
@@ -57,8 +58,6 @@ class LarpFastActivity : Activity() {
     private var durationMs: Int = 500
     private var appLabel: String = ""
     private var jobScope: CoroutineScope? = null
-
-    val closingTrigger = mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -84,7 +83,6 @@ class LarpFastActivity : Activity() {
                     icon = icon,
                     label = appLabel,
                     duration = durationMs,
-                    closing = closingTrigger.value,
                     onLaunched = {
                         LarpFastManager.updateSessionState(sessionId, LarpFastManager.Session.State.OPEN)
                         doLaunchApp()
@@ -93,8 +91,7 @@ class LarpFastActivity : Activity() {
                         LarpFastManager.updateSessionState(sessionId, LarpFastManager.Session.State.CLOSED)
                         LarpFastManager.endSession(sessionId)
                         finish()
-                    },
-                    onDismiss = { doClose() }
+                    }
                 )
             }
         }
@@ -111,14 +108,8 @@ class LarpFastActivity : Activity() {
         }
     }
 
-    fun doClose() {
-        if (closingTrigger.value) return
-        closingTrigger.value = true
-        LarpFastManager.updateSessionState(sessionId, LarpFastManager.Session.State.CLOSING)
-    }
-
     override fun onBackPressed() {
-        doClose()
+        finish()
     }
 
     override fun onDestroy() {
@@ -132,10 +123,8 @@ private fun LarpFastContent(
     icon: Drawable?,
     label: String,
     duration: Int,
-    closing: Boolean,
     onLaunched: () -> Unit,
-    onFinished: () -> Unit,
-    onDismiss: () -> Unit
+    onFinished: () -> Unit
 ) {
     val bitmap = remember(icon) {
         icon?.toBitmap(width = 192, height = 192)?.asImageBitmap()
@@ -149,13 +138,20 @@ private fun LarpFastContent(
     val scrim = remember { Animatable(0f) }
     val labelFade = remember { Animatable(0f) }
     var launched by remember { mutableStateOf(false) }
+    var closing by remember { mutableStateOf(false) }
     val cs = rememberCoroutineScope()
 
     // Open phase
     LaunchedEffect(Unit) {
         cs.launch {
             progress.animateTo(1f, tween(openMs, easing = ease))
-            if (!launched) { launched = true; onLaunched() }
+            if (!launched) {
+                launched = true
+                onLaunched()
+                // Hold for a bit, then start close
+                delay((duration * 0.2f).toLong())
+                closing = true
+            }
         }
         cs.launch { scrim.animateTo(0.5f, tween(openMs, easing = ease)) }
         cs.launch {
@@ -182,10 +178,11 @@ private fun LarpFastContent(
             .background(Color.Black.copy(alpha = scrim.value))
             .pointerInput(Unit) {
                 detectVerticalDragGestures(
-                    onDragEnd = { onDismiss() },
-                    onVerticalDrag = { _, amount -> if (amount > 24f) onDismiss() }
+                    onDragEnd = { /* dismiss */ },
+                    onVerticalDrag = { _, amount -> if (amount > 24f) closing = true }
                 )
-            },
+            }
+            .clickable { closing = true },
         contentAlignment = Alignment.Center
     ) {
         Box(
@@ -193,7 +190,7 @@ private fun LarpFastContent(
                 .size((80f + p * 400f).dp)
                 .clip(RoundedCornerShape((32f * (1f - p)).dp))
                 .background(Color(0xFFFFF1F5))
-                .clickable { onDismiss() },
+                .clickable { closing = true },
             contentAlignment = Alignment.Center
         ) {
             bitmap?.let {
