@@ -163,7 +163,12 @@ private fun SettingsScreen(onBack: () -> Unit) {
 @Composable
 private fun Card(content: @Composable () -> Unit) {
     Column(
-        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color.White).padding(16.dp),
-        content = { content() }
-    )
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(Color.White)
+            .padding(16.dp)
+    ) {
+        content()
+    }
 }
