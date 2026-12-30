@@ -6,7 +6,9 @@ import android.graphics.drawable.Drawable
 import android.os.Bundle
 import android.view.WindowManager
 import android.widget.FrameLayout
-import androidx.compose.animation.core.*
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -26,7 +28,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
-import kotlinx.coroutines.*
+import kotlinx.coroutines.launch
 
 class LarpFastActivity : Activity() {
 
@@ -41,8 +43,9 @@ class LarpFastActivity : Activity() {
     private var packageName: String = ""
     private var durationMs: Int = 500
     private var appLabel: String = ""
-    private var launchJob: Job? = null
-    private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
+    private val scope = kotlinx.coroutines.CoroutineScope(
+        kotlinx.coroutines.Dispatchers.Main + kotlinx.coroutines.SupervisorJob()
+    )
 
     // Shared state: when true, triggers the close animation in Compose
     val closingTrigger = mutableStateOf(false)
@@ -104,7 +107,7 @@ class LarpFastActivity : Activity() {
     }
 
     private fun launchActualApp() {
-        launchJob = scope.launch {
+        scope.launch {
             val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
                 ?: return@launch
             launchIntent.addFlags(
@@ -121,7 +124,6 @@ class LarpFastActivity : Activity() {
             sessionId,
             LarpFastManager.Session.State.CLOSING
         )
-        launchJob?.cancel()
     }
 
     override fun onBackPressed() {
@@ -152,51 +154,77 @@ fun LarpFastScreen(
     val closeDuration = (durationMs * 0.40f).toInt().coerceAtLeast(60)
     val easeOut = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
 
-    // Track phase
-    var openCompleted by remember { mutableStateOf(false) }
+    // Use Animatable for full control over animation lifecycle
+    val progress = remember { Animatable(0f) }
+    val scrimAlpha = remember { Animatable(0f) }
+    val labelAlpha = remember { Animatable(0f) }
+    var launched by remember { mutableStateOf(false) }
+    val coroutineScope = rememberCoroutineScope()
 
-    // Single progress value: 0 = small icon, 1 = full expanded
-    val targetProgress = if (closing) 0f else 1f
-    val animDuration = if (closing) closeDuration else openDuration
-
-    val progress by animateFloatAsState(
-        targetValue = targetProgress,
-        animationSpec = tween(durationMillis = animDuration, easing = easeOut),
-        finishedListener = { value ->
-            if (value == 1f && !openCompleted) {
-                openCompleted = true
+    // Open animation
+    LaunchedEffect(Unit) {
+        coroutineScope.launch {
+            progress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = openDuration, easing = easeOut)
+            )
+            if (!launched) {
+                launched = true
                 onLaunched()
-            } else if (value == 0f && closing) {
-                onFinished()
             }
         }
-    )
+        coroutineScope.launch {
+            scrimAlpha.animateTo(
+                targetValue = 0.5f,
+                animationSpec = tween(durationMillis = openDuration, easing = easeOut)
+            )
+        }
+        coroutineScope.launch {
+            labelAlpha.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(
+                    durationMillis = openDuration,
+                    delayMillis = (openDuration * 0.4f).toInt(),
+                    easing = easeOut
+                )
+            )
+        }
+    }
 
-    // Scrims fade
-    val scrimAlpha by animateFloatAsState(
-        targetValue = if (closing) 0f else 0.5f,
-        animationSpec = tween(durationMillis = animDuration, easing = easeOut)
-    )
+    // Close animation
+    LaunchedEffect(closing) {
+        if (closing) {
+            coroutineScope.launch {
+                progress.animateTo(
+                    targetValue = 0f,
+                    animationSpec = tween(durationMillis = closeDuration, easing = easeOut)
+                )
+                onFinished()
+            }
+            coroutineScope.launch {
+                scrimAlpha.animateTo(
+                    targetValue = 0f,
+                    animationSpec = tween(durationMillis = closeDuration, easing = easeOut)
+                )
+            }
+            coroutineScope.launch {
+                labelAlpha.animateTo(
+                    targetValue = 0f,
+                    animationSpec = tween(durationMillis = closeDuration, easing = easeOut)
+                )
+            }
+        }
+    }
 
-    // Label visibility
-    val labelAlpha by animateFloatAsState(
-        targetValue = if (closing) 0f else 1f,
-        animationSpec = tween(
-            durationMillis = animDuration,
-            delayMillis = if (!closing) (openDuration * 0.4f).toInt() else 0,
-            easing = easeOut
-        )
-    )
-
-    // Derived values from progress (0 = start/small, 1 = full/expanded)
-    val iconScale = 0.3f + progress * 0.7f           // 0.3 → 1.0
-    val containerSizeDp = 80f + progress * 400f      // 80 → 480
-    val cornerRadiusDp = 32f * (1f - progress)       // 32 → 0 (HyperOS: rounded then fills)
+    val p = progress.value
+    val iconScale = 0.3f + p * 0.7f
+    val containerSizeDp = 80f + p * 400f
+    val cornerRadiusDp = 32f * (1f - p)
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = scrimAlpha))
+            .background(Color.Black.copy(alpha = scrimAlpha.value))
             .pointerInput(Unit) {
                 detectVerticalDragGestures(
                     onDragEnd = { onDismiss() },
@@ -207,7 +235,6 @@ fun LarpFastScreen(
             },
         contentAlignment = Alignment.Center
     ) {
-        // Expanding container (HyperOS icon-to-screen zoom)
         Box(
             modifier = Modifier
                 .size(containerSizeDp.dp)
@@ -221,20 +248,19 @@ fun LarpFastScreen(
                     bitmap = bitmap,
                     contentDescription = appLabel,
                     modifier = Modifier
-                        .size((56f + progress * 24f).dp)
+                        .size((56f + p * 24f).dp)
                         .scale(iconScale)
                 )
             }
         }
 
-        // App name below
         Text(
             text = appLabel,
             color = Color.White,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = 120.dp)
-                .alpha(labelAlpha)
+                .alpha(labelAlpha.value)
         )
     }
 }
