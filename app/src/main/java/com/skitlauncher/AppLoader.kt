@@ -39,9 +39,9 @@ object AppLoader {
                     info.name
                 )
                 val icon = try {
-                    launcherApps.getIcon(info, 0)
-                } catch (_: Exception) {
                     info.applicationInfo.loadIcon(context.packageManager)
+                } catch (_: Exception) {
+                    context.packageManager.defaultActivityIcon
                 }
                 apps.add(
                     AppInfo(
