@@ -1,0 +1,59 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build Debug APK
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Build Release APK
+        run: ./gradlew assembleRelease
+
+      - name: Prepare APK files
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk SkitLauncher-debug.apk
+          cp app/build/outputs/apk/release/app-release-unsigned.apk SkitLauncher-release.apk
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            SkitLauncher-debug.apk
+            SkitLauncher-release.apk
+          generate_release_notes: true
+          body: |
+            ## SkitLauncher v1.0.0
+
+            Bubblegum-themed Android launcher with LarpFast.
+
+            ### Features
+            - Bubblegum pink theme with liquid glass dock
+            - LarpFast: HyperOS-inspired app launch animation
+            - Parallel open/close sessions
+            - Customizable animation duration (100-2000ms)
+            - Swipe-up app drawer with search
+            - No ads, no tracking, fully private
+
+            ### Downloads
+            - `SkitLauncher-debug.apk` — debug build (installable directly)
+            - `SkitLauncher-release.apk` — release build (unsigned)
