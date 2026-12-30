@@ -13,10 +13,19 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
-import androidx.compose.runtime.*
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -28,6 +37,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
 class LarpFastActivity : Activity() {
@@ -43,11 +56,8 @@ class LarpFastActivity : Activity() {
     private var packageName: String = ""
     private var durationMs: Int = 500
     private var appLabel: String = ""
-    private val scope = kotlinx.coroutines.CoroutineScope(
-        kotlinx.coroutines.Dispatchers.Main + kotlinx.coroutines.SupervisorJob()
-    )
+    private var jobScope: CoroutineScope? = null
 
-    // Shared state: when true, triggers the close animation in Compose
     val closingTrigger = mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -60,207 +70,149 @@ class LarpFastActivity : Activity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
         window.setDimAmount(0f)
 
-        val icon = getAppIcon(packageName)
+        jobScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
+
+        val icon = try {
+            packageManager.getApplicationIcon(packageName)
+        } catch (_: Exception) {
+            null
+        }
 
         val composeView = ComposeView(this).apply {
             setContent {
-                LarpFastScreen(
+                LarpFastContent(
                     icon = icon,
-                    appLabel = appLabel,
-                    durationMs = durationMs,
+                    label = appLabel,
+                    duration = durationMs,
                     closing = closingTrigger.value,
                     onLaunched = {
-                        LarpFastManager.updateSessionState(
-                            sessionId,
-                            LarpFastManager.Session.State.OPEN
-                        )
-                        launchActualApp()
+                        LarpFastManager.updateSessionState(sessionId, LarpFastManager.Session.State.OPEN)
+                        doLaunchApp()
                     },
                     onFinished = {
-                        LarpFastManager.updateSessionState(
-                            sessionId,
-                            LarpFastManager.Session.State.CLOSED
-                        )
+                        LarpFastManager.updateSessionState(sessionId, LarpFastManager.Session.State.CLOSED)
                         LarpFastManager.endSession(sessionId)
                         finish()
                     },
-                    onDismiss = {
-                        triggerClose()
-                    }
+                    onDismiss = { doClose() }
                 )
             }
         }
 
-        setContentView(FrameLayout(this).apply {
-            addView(composeView)
-        })
-
+        setContentView(FrameLayout(this).apply { addView(composeView) })
         LarpFastManager.updateSessionState(sessionId, LarpFastManager.Session.State.OPENING)
     }
 
-    private fun getAppIcon(pkg: String): Drawable? {
-        return try {
-            packageManager.getApplicationIcon(pkg)
-        } catch (_: Exception) {
-            null
+    private fun doLaunchApp() {
+        jobScope?.launch {
+            val intent = packageManager.getLaunchIntentForPackage(packageName) ?: return@launch
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+            startActivity(intent)
         }
     }
 
-    private fun launchActualApp() {
-        scope.launch {
-            val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
-                ?: return@launch
-            launchIntent.addFlags(
-                Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION
-            )
-            startActivity(launchIntent)
-        }
-    }
-
-    fun triggerClose() {
+    fun doClose() {
         if (closingTrigger.value) return
         closingTrigger.value = true
-        LarpFastManager.updateSessionState(
-            sessionId,
-            LarpFastManager.Session.State.CLOSING
-        )
+        LarpFastManager.updateSessionState(sessionId, LarpFastManager.Session.State.CLOSING)
     }
 
     override fun onBackPressed() {
-        triggerClose()
+        doClose()
     }
 
     override fun onDestroy() {
-        scope.cancel()
+        jobScope?.cancel()
         super.onDestroy()
     }
 }
 
 @Composable
-fun LarpFastScreen(
+private fun LarpFastContent(
     icon: Drawable?,
-    appLabel: String,
-    durationMs: Int,
+    label: String,
+    duration: Int,
     closing: Boolean,
     onLaunched: () -> Unit,
     onFinished: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    val iconBitmap = remember(icon) {
+    val bitmap = remember(icon) {
         icon?.toBitmap(width = 192, height = 192)?.asImageBitmap()
     }
 
-    val openDuration = (durationMs * 0.40f).toInt().coerceAtLeast(60)
-    val closeDuration = (durationMs * 0.40f).toInt().coerceAtLeast(60)
-    val easeOut = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+    val openMs = (duration * 0.4f).toInt().coerceAtLeast(60)
+    val closeMs = (duration * 0.4f).toInt().coerceAtLeast(60)
+    val ease = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
 
-    // Use Animatable for full control over animation lifecycle
     val progress = remember { Animatable(0f) }
-    val scrimAlpha = remember { Animatable(0f) }
-    val labelAlpha = remember { Animatable(0f) }
+    val scrim = remember { Animatable(0f) }
+    val labelFade = remember { Animatable(0f) }
     var launched by remember { mutableStateOf(false) }
-    val coroutineScope = rememberCoroutineScope()
+    val cs = rememberCoroutineScope()
 
-    // Open animation
+    // Open phase
     LaunchedEffect(Unit) {
-        coroutineScope.launch {
-            progress.animateTo(
-                targetValue = 1f,
-                animationSpec = tween(durationMillis = openDuration, easing = easeOut)
-            )
-            if (!launched) {
-                launched = true
-                onLaunched()
-            }
+        cs.launch {
+            progress.animateTo(1f, tween(openMs, easing = ease))
+            if (!launched) { launched = true; onLaunched() }
         }
-        coroutineScope.launch {
-            scrimAlpha.animateTo(
-                targetValue = 0.5f,
-                animationSpec = tween(durationMillis = openDuration, easing = easeOut)
-            )
-        }
-        coroutineScope.launch {
-            labelAlpha.animateTo(
-                targetValue = 1f,
-                animationSpec = tween(
-                    durationMillis = openDuration,
-                    delayMillis = (openDuration * 0.4f).toInt(),
-                    easing = easeOut
-                )
-            )
+        cs.launch { scrim.animateTo(0.5f, tween(openMs, easing = ease)) }
+        cs.launch {
+            labelFade.animateTo(1f, tween(openMs, delayMillis = (openMs * 0.4f).toInt(), easing = ease))
         }
     }
 
-    // Close animation
+    // Close phase
     LaunchedEffect(closing) {
         if (closing) {
-            coroutineScope.launch {
-                progress.animateTo(
-                    targetValue = 0f,
-                    animationSpec = tween(durationMillis = closeDuration, easing = easeOut)
-                )
+            cs.launch {
+                progress.animateTo(0f, tween(closeMs, easing = ease))
                 onFinished()
             }
-            coroutineScope.launch {
-                scrimAlpha.animateTo(
-                    targetValue = 0f,
-                    animationSpec = tween(durationMillis = closeDuration, easing = easeOut)
-                )
-            }
-            coroutineScope.launch {
-                labelAlpha.animateTo(
-                    targetValue = 0f,
-                    animationSpec = tween(durationMillis = closeDuration, easing = easeOut)
-                )
-            }
+            cs.launch { scrim.animateTo(0f, tween(closeMs, easing = ease)) }
+            cs.launch { labelFade.animateTo(0f, tween(closeMs, easing = ease)) }
         }
     }
 
     val p = progress.value
-    val iconScale = 0.3f + p * 0.7f
-    val containerSizeDp = 80f + p * 400f
-    val cornerRadiusDp = 32f * (1f - p)
-
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = scrimAlpha.value))
+            .background(Color.Black.copy(alpha = scrim.value))
             .pointerInput(Unit) {
                 detectVerticalDragGestures(
                     onDragEnd = { onDismiss() },
-                    onVerticalDrag = { _, dragAmount ->
-                        if (dragAmount > 24f) onDismiss()
-                    }
+                    onVerticalDrag = { _, amount -> if (amount > 24f) onDismiss() }
                 )
             },
         contentAlignment = Alignment.Center
     ) {
         Box(
             modifier = Modifier
-                .size(containerSizeDp.dp)
-                .clip(RoundedCornerShape(cornerRadiusDp.dp))
+                .size((80f + p * 400f).dp)
+                .clip(RoundedCornerShape((32f * (1f - p)).dp))
                 .background(Color(0xFFFFF1F5))
                 .clickable { onDismiss() },
             contentAlignment = Alignment.Center
         ) {
-            iconBitmap?.let { bitmap ->
+            bitmap?.let {
                 Image(
-                    bitmap = bitmap,
-                    contentDescription = appLabel,
+                    bitmap = it,
+                    contentDescription = label,
                     modifier = Modifier
                         .size((56f + p * 24f).dp)
-                        .scale(iconScale)
+                        .scale(0.3f + p * 0.7f)
                 )
             }
         }
-
         Text(
-            text = appLabel,
+            text = label,
             color = Color.White,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = 120.dp)
-                .alpha(labelAlpha.value)
+                .alpha(labelFade.value)
         )
     }
 }

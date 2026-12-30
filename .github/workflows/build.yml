@@ -28,57 +28,24 @@ jobs:
         run: chmod +x gradlew
 
       - name: Build Debug APK
-        id: debug-build
+        run: ./gradlew assembleDebug --no-daemon
+
+      - name: Check APK exists
         run: |
-          set -o pipefail
-          ./gradlew assembleDebug --stacktrace 2>&1 | tee debug-build.log
-        continue-on-error: true
+          ls -lh app/build/outputs/apk/debug/ || echo "No debug APK found"
+          find . -name "*.apk" -type f
 
       - name: Build Release APK
-        id: release-build
-        run: |
-          set -o pipefail
-          ./gradlew assembleRelease --stacktrace 2>&1 | tee release-build.log
-        continue-on-error: true
-
-      - name: Check build results
-        run: |
-          echo "=== Debug build result: ${{ steps.debug-build.outcome }}"
-          echo "=== Release build result: ${{ steps.release-build.outcome }}"
-          if [ "${{ steps.debug-build.outcome }}" = "failure" ]; then
-            echo "Debug build failed. Last 50 lines:"
-            tail -50 debug-build.log
-          fi
-          if [ "${{ steps.release-build.outcome }}" = "failure" ]; then
-            echo "Release build failed. Last 50 lines:"
-            tail -50 release-build.log
-          fi
-          ls -lh app/build/outputs/apk/ 2>/dev/null || echo "No APK outputs found"
-          find app/build/outputs -name "*.apk" 2>/dev/null || echo "No APK files found"
-
-      - name: Upload build logs
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: build-logs
-          path: |
-            debug-build.log
-            release-build.log
+        run: ./gradlew assembleRelease --no-daemon
 
       - name: Upload Debug APK
-        if: steps.debug-build.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
           name: SkitLauncher-debug
           path: app/build/outputs/apk/debug/app-debug.apk
 
       - name: Upload Release APK
-        if: steps.release-build.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
           name: SkitLauncher-release
           path: app/build/outputs/apk/release/app-release-unsigned.apk
-
-      - name: Fail if both builds failed
-        if: steps.debug-build.outcome == 'failure' && steps.release-build.outcome == 'failure'
-        run: exit 1

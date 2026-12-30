@@ -3,32 +3,51 @@ package com.skitlauncher
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.*
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Text
-import androidx.compose.runtime.*
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
+import android.content.Intent
 
 class AppDrawerActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
             SkitLauncherTheme {
-                AppDrawerScreen(
+                DrawerScreen(
                     onBack = { finish() },
                     onAppClick = { app ->
                         if (LarpFastManager.isEnabled(this)) {
@@ -45,17 +64,13 @@ class AppDrawerActivity : ComponentActivity() {
 }
 
 @Composable
-fun AppDrawerScreen(
-    onBack: () -> Unit,
-    onAppClick: (AppInfo) -> Unit
-) {
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val allApps = remember { AppLoader.getInstalledApps(context) }
+private fun DrawerScreen(onBack: () -> Unit, onAppClick: (AppInfo) -> Unit) {
+    val ctx = LocalContext.current
+    val allApps = remember { AppLoader.getInstalledApps(ctx) }
     var query by remember { mutableStateOf("") }
 
     val filtered = remember(query, allApps) {
-        if (query.isBlank()) allApps
-        else allApps.filter { it.label.contains(query, ignoreCase = true) }
+        if (query.isBlank()) allApps else allApps.filter { it.label.contains(query, ignoreCase = true) }
     }
 
     Column(
@@ -66,26 +81,15 @@ fun AppDrawerScreen(
             .navigationBarsPadding()
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "\u2190",
-                fontSize = 24.sp,
-                color = SkitColors.onSurface,
-                modifier = Modifier
-                    .clickable { onBack() }
-                    .padding(8.dp)
+                text = "\u2190", fontSize = 24.sp, color = SkitColors.onSurface,
+                modifier = Modifier.clickable { onBack() }.padding(8.dp)
             )
             Spacer(modifier = Modifier.width(12.dp))
-            Text(
-                text = "All apps",
-                fontSize = 20.sp,
-                fontWeight = FontWeight.Medium,
-                color = SkitColors.onSurface
-            )
+            Text(text = "All apps", fontSize = 20.sp, fontWeight = FontWeight.Medium, color = SkitColors.onSurface)
         }
 
         Box(
@@ -100,21 +104,12 @@ fun AppDrawerScreen(
                 value = query,
                 onValueChange = { query = it },
                 singleLine = true,
-                textStyle = TextStyle(
-                    fontSize = 15.sp,
-                    color = SkitColors.onSurface
-                ),
+                textStyle = TextStyle(fontSize = 15.sp, color = SkitColors.onSurface),
                 cursorBrush = SolidColor(SkitColors.primary),
                 modifier = Modifier.fillMaxWidth(),
                 decorationBox = { inner ->
                     Box {
-                        if (query.isEmpty()) {
-                            Text(
-                                text = "Search apps",
-                                fontSize = 15.sp,
-                                color = SkitColors.mutedText
-                            )
-                        }
+                        if (query.isEmpty()) Text("Search", fontSize = 15.sp, color = SkitColors.mutedText)
                         inner()
                     }
                 }
@@ -123,7 +118,7 @@ fun AppDrawerScreen(
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             items(filtered) { app ->
@@ -135,28 +130,17 @@ fun AppDrawerScreen(
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    val iconBitmap = remember(app.packageName) {
-                        try {
-                            app.icon.toBitmap(width = 96, height = 96).asImageBitmap()
-                        } catch (_: Exception) {
-                            null
-                        }
+                    val bmp = remember(app.packageName) {
+                        try { app.icon.toBitmap(96, 96).asImageBitmap() } catch (_: Exception) { null }
                     }
-                    iconBitmap?.let { bitmap ->
+                    bmp?.let {
                         Image(
-                            bitmap = bitmap,
-                            contentDescription = null,
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(RoundedCornerShape(10.dp))
+                            bitmap = it, contentDescription = null,
+                            modifier = Modifier.size(40.dp).clip(RoundedCornerShape(10.dp))
                         )
                     }
                     Spacer(modifier = Modifier.width(12.dp))
-                    Text(
-                        text = app.label,
-                        fontSize = 15.sp,
-                        color = SkitColors.onSurface
-                    )
+                    Text(text = app.label, fontSize = 15.sp, color = SkitColors.onSurface)
                 }
             }
         }
