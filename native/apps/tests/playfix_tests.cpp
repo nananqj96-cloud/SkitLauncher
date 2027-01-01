@@ -481,6 +481,53 @@ TEST_CASE("Playfix offscreen arena renders the fresh shot and keeps the dark imp
     CHECK(faded == before);
 }
 
+// scope-jump-v1: a right click that only zooms used to run a tick early. The picture then went back by that tick and showed the
+// start of the zoom twice: a stop of up to 8 ms when scoping in, and a step back while walking.
+TEST_CASE("Scoping in never goes back, whenever the click comes")
+{
+    const std::filesystem::path source = AV_TEST_SOURCE_ROOT;
+    PlayerSettings player;
+    player.binds = av::read_json(source / "data/input/default-binds.json");
+    const Settings settings{};
+    const auto key = [&](const char* action) { return player.binds.at(action).at(0).get<unsigned>(); };
+    constexpr double frame = 1. / 960;
+    for (const auto* gun : {"operator", "marshal", "outlaw", "vandal"}) {
+        for (int wait = 0; wait < 8; ++wait) { // the click at every place between two ticks
+            CAPTURE(gun);
+            CAPTURE(wait);
+            DrillLaunchOptions launch;
+            launch.start_weapon = gun;
+            DrillSession session(source, {"aimval-arena", "", "", "", gun, "arena.json"}, 1, "jett", "valorant", launch);
+            REQUIRE(session.weapon().id == gun);
+            av::InputSample walk;
+            walk.edges.push_back({key("moveForward"), true, 0});
+            session.apply_input(walk, player, settings);
+            session.advance(2, nullptr);
+            for (int i = 0; i < wait; ++i) session.advance(frame, nullptr);
+            av::InputSample click;
+            click.edges.push_back({key("ads"), true, 0});
+            session.apply_input(click, player, settings);
+            auto last = session.camera(103);
+            double back = 0, longest = 0, walked = 0;
+            for (int i = 0; i < 300; ++i) {
+                session.advance(frame, nullptr);
+                session.apply_input({}, player, settings);
+                const auto now = session.camera(103);
+                back = std::max(back, double(now.fov_16_9 - last.fov_16_9));
+                const double step = std::hypot(now.eye[0] - last.eye[0], now.eye[2] - last.eye[2]);
+                longest = std::max(longest, step);
+                walked += step;
+                last = now;
+            }
+            CHECK(session.round().weapon_state().zoomLevel == 1);
+            CHECK(last.fov_16_9 < 100);
+            CHECK(back < 1e-3);                         // the view only gets narrower
+            CHECK(walked > .3);
+            CHECK(longest < 6 * frame); // no step of the eye is longer than running at 6 m/s
+        }
+    }
+}
+
 TEST_CASE("Scope 2x binding and unbound fallback in drill input")
 {
     PlayerSettings player;
@@ -776,23 +823,19 @@ TEST_CASE("Advanced tracer styles, cadence and fade")
     CHECK(segment.opacity == doctest::Approx(.25));
 }
 
-TEST_CASE("Shooting error graph keeps the latest 30 shots and steps the scale")
+TEST_CASE("Shooting error graph keeps the latest 42 shots")
 {
     ShotErrorGraph graph;
-    CHECK(graph.scale() == .25);
     WeaponShot shot;
     shot.spreadDegrees = 11;
     shot.firingDegrees = 5;
-    for (std::uint64_t tick = 0; tick < 35; ++tick)
+    for (std::uint64_t tick = 0; tick < 47; ++tick)
         graph.push(ShotErrorGraph::Sample::from_shot(tick, shot));
-    REQUIRE(graph.count == 30);
+    REQUIRE(graph.count == 42);
     CHECK(graph.at(0).tick == 5);
-    CHECK(graph.at(29).tick == 34);
-    CHECK(graph.at(29).movement == 6);
-    CHECK(graph.scale() == 12);
-    shot.spreadDegrees = 46;
-    graph.push(ShotErrorGraph::Sample::from_shot(35, shot));
-    CHECK(graph.scale() == 60);
+    CHECK(graph.at(41).tick == 46);
+    CHECK(graph.at(41).movement == 6);
+    CHECK(shot_error_total(graph.at(41)) == 11);
     shot.spreadDegrees = 0;
     CHECK(ShotErrorGraph::Sample::from_shot(36, shot).firing == 0);
 }

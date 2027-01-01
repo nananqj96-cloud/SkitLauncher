@@ -11,6 +11,11 @@ target_compile_definitions(aimval PRIVATE AIMVAL_HOST_SETTINGS_CROSSHAIR_LINKED)
 # Round-only mode inside the host game: its name and icon instead of AimVal's (Task Manager).
 set(AIMVAL_BRAND_NAME "" CACHE STRING "Host game name for the exe description (empty = AimVal)")
 set(AIMVAL_BRAND_ICON "" CACHE FILEPATH "Host game .ico used with AIMVAL_BRAND_NAME")
+# openvaim-icon-v1 (31 Dec 2026): openVaim's name and icon unless another brand is given.
+if(NOT AIMVAL_BRAND_NAME)
+    set(AIMVAL_BRAND_NAME "openVaim")
+    set(AIMVAL_BRAND_ICON "${CMAKE_CURRENT_SOURCE_DIR}/../common/openvaim.ico")
+endif()
 set(AIMVAL_BRAND_VERSION "1.0.0" CACHE STRING "Host game version (x.y.z) for the exe properties")
 if(AIMVAL_BRAND_NAME)
     if(NOT AIMVAL_BRAND_VERSION MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+$")
@@ -64,6 +69,16 @@ target_include_directories(av_player_settings PUBLIC ../../game/services)
 target_link_libraries(av_player_settings PUBLIC av_core)
 target_link_libraries(av_player_settings PRIVATE unofficial::sqlite3::sqlite3 bcrypt av_platform)
 target_link_libraries(aimval PRIVATE imgui::imgui av_player_settings comctl32 comdlg32)
+
+set(AIMVAL_WV2_SDK "${PROJECT_SOURCE_DIR}/.tools/webview2/build/native")
+
+# web-host-v1: the menus inside this program (web_host.hpp), used with --web-app.
+if(EXISTS "${AIMVAL_WV2_SDK}/include/WebView2.h")
+    target_sources(aimval PRIVATE web_host.cpp)
+    target_include_directories(aimval PRIVATE "${AIMVAL_WV2_SDK}/include")
+    target_link_libraries(aimval PRIVATE "${AIMVAL_WV2_SDK}/x64/WebView2LoaderStatic.lib" version ole32 shell32 urlmon wintrust crypt32)
+    target_compile_definitions(aimval PRIVATE AIMVAL_WEB_HOST)
+endif()
 
 add_custom_target(aimval_data
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${PROJECT_SOURCE_DIR}/data"

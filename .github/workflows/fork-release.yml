@@ -57,7 +57,19 @@ jobs:
         env:
           MANIFEST: ${{ runner.temp }}/content/openVaim-manifest.json
         run: |
-          node -e "const fs=require('fs');const patch=require('./app/patch-update.js');const data=JSON.parse(fs.readFileSync(process.env.MANIFEST,'utf8'));if(Array.isArray(data.files)&&!data.files.some(f=>typeof f?.path==='string'&&f.path.toLowerCase()==='app.asar'))data.files.push({path:'app.asar',size:0,sha256:'0'.repeat(64),tag:'v'+data.version,part:1,offset:0,length:0,gz:false});patch.parseManifest(data,'2.0.0');const paths=new Set(data.files.map(f=>f.path));for(const need of ['site/aim-maps/','site/aim-viewmodel/','native/assets-local/']){if(![...paths].some(p=>p.startsWith(need)))throw new Error('manifest lacks '+need)}console.log('manifest parse OK:',data.files.length,'files')"
+          node -e "const fs=require('fs');const patch=require('./app/patch-update.js');const data=JSON.parse(fs.readFileSync(process.env.MANIFEST,'utf8'));patch.parseManifest(data,'2.0.0');const paths=new Set(data.files.map(f=>f.path));for(const need of ['site/aim-maps/','site/aim-viewmodel/','native/assets-local/']){if(![...paths].some(p=>p.startsWith(need)))throw new Error('manifest lacks '+need)}if(!paths.has('app/aim-core.js'))throw new Error('manifest lacks app/aim-core.js (v2.0.0 one-window entry)');console.log('manifest parse OK:',data.files.length,'files')"
+
+      - name: Probe upstream agent pack formats (diagnostics)
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MANIFEST: ${{ runner.temp }}/content/openVaim-manifest.json
+        run: |
+          node scripts/probe-packs.mjs "$MANIFEST" probe.txt || true
+          if [ -s probe.txt ]; then
+            gh release create "probe-${{ github.run_id }}" --repo "$GITHUB_REPOSITORY" --draft --title "Pack probe ${{ github.run_id }}" --notes-file probe.txt || true
+          fi
 
       - name: Install Ninja
         shell: pwsh
@@ -76,7 +88,9 @@ jobs:
           if (-not $vcvars) { throw "vcvars64.bat not found" }
           Write-Host "vcvars: $vcvars"
           Write-Host "VCPKG_ROOT: $env:VCPKG_ROOT"
-          $lines = @('@echo off', "call `"$vcvars`"", "cd /d `"$env:GITHUB_WORKSPACE\native`"", 'cmake --preset release', 'if errorlevel 1 exit /b %ERRORLEVEL%', 'cmake --build --preset release --target aimval')
+          $version = (Get-Content app\package.json -Raw | ConvertFrom-Json).version
+          Write-Host "brand version: $version"
+          $lines = @('@echo off', "call `"$vcvars`"", "cd /d `"$env:GITHUB_WORKSPACE\native`"", "cmake --preset release -DAIMVAL_BRAND_VERSION=$version", 'if errorlevel 1 exit /b %ERRORLEVEL%', 'cmake --build --preset release --target aimval')
           $lines | Set-Content build-native.bat
           cmd /c build-native.bat 2>&1 | Tee-Object -FilePath build-native.log
           $code = $LASTEXITCODE
@@ -156,7 +170,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cat > release-notes.md <<'EOF'
-          SkitLauncher — modded fork of openVaim v2.0.0, with the original native engine (aimval-engine.exe) compiled from source and bundled in the installer. CPU Bots runs on the native engine: launch the scenario in a native round.
+          SkitLauncher — modded fork of openVaim v2.0.0 (built on upstream's v2.0.0 release tree, branch openvaim-2.0-open), with the original native engine (aimval-engine.exe) compiled from source and bundled in the installer. CPU Bots runs on the native engine: launch the scenario in a native round.
 
           Mods included:
           - **CPU Bots 5v5** scenario (Ascent, no time limit): a Valorant-style 5v5. Your 4 allied CPU bots call a random site (A or B) each match and push it with you against 5 defenders split 3 on A / 2 on B. Allies and enemies fight each other; your shots only hit defenders. The **ALLIES FIRE** pill (bottom right) turns your whole team's shooting off so you can kill the enemy team yourself — they still push.

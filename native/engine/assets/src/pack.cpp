@@ -457,6 +457,73 @@ Pack read_skin_pack(const std::filesystem::path& path)
 
 Pack read_pack(const std::filesystem::path& path)
 {
+    // SkitLauncher fix (v2.1.7): the v2.0.0 release wraps the agent/content packs in the
+    // AIMVALZ1 skin container (or a raw Zstandard frame) instead of a bare AIMVALPK archive,
+    // which the plain reader rejects with "invalid pack signature" (rig.pack failed to load).
+    // Sniff the first bytes and route each format to its reader; AIMVALPK keeps the original
+    // checksummed path below untouched.
+    {
+        auto probe = open_input(path);
+        char magic[8]{};
+        if (probe.read(magic, 8)) {
+            if (std::memcmp(magic, "AIMVALZ1", 8) == 0) {
+                probe.close();
+                return read_skin_pack(path);
+            }
+            const auto* b = reinterpret_cast<const unsigned char*>(magic);
+            if (b[0] == 0x28 && b[1] == 0xB5 && b[2] == 0x2F && b[3] == 0xFD) {
+                probe.close();
+                auto input = open_input(path);
+                const auto length = start_input(input);
+                constexpr std::uint64_t limit = 512ull * 1024 * 1024;
+                if (length < 8 || length > limit)
+                    throw std::runtime_error(av::path_text(path) + ": invalid compressed pack length");
+                std::vector<std::uint8_t> frame(static_cast<std::size_t>(length));
+                if (!input.read(reinterpret_cast<char*>(frame.data()), static_cast<std::streamsize>(frame.size())))
+                    throw std::runtime_error(av::path_text(path) + ": truncated compressed pack");
+                std::vector<std::uint8_t> bytes;
+                const auto content_size = ZSTD_getFrameContentSize(frame.data(), frame.size());
+                if (content_size != ZSTD_CONTENTSIZE_UNKNOWN && content_size != ZSTD_CONTENTSIZE_ERROR) {
+                    if (content_size > limit)
+                        throw std::runtime_error(av::path_text(path) + ": compressed pack too large");
+                    bytes.resize(static_cast<std::size_t>(content_size));
+                    if (content_size &&
+                        ZSTD_decompress(bytes.data(), bytes.size(), frame.data(), frame.size()) != content_size)
+                        throw std::runtime_error(av::path_text(path) + ": pack decompression failed");
+                } else {
+                    std::unique_ptr<ZSTD_DCtx, decltype(&ZSTD_freeDCtx)> dctx(ZSTD_createDCtx(), &ZSTD_freeDCtx);
+                    if (!dctx) throw std::runtime_error(av::path_text(path) + ": cannot decompress pack");
+                    ZSTD_inBuffer in{frame.data(), frame.size(), 0};
+                    std::vector<std::uint8_t> chunk(1u << 20);
+                    while (in.pos < in.size) {
+                        ZSTD_outBuffer out{chunk.data(), chunk.size(), 0};
+                        const std::size_t r = ZSTD_decompressStream(dctx.get(), &out, &in);
+                        if (ZSTD_isError(r))
+                            throw std::runtime_error(av::path_text(path) + ": pack decompression failed: " + ZSTD_getErrorName(r));
+                        bytes.insert(bytes.end(), chunk.data(), chunk.data() + out.pos);
+                        if (bytes.size() > limit)
+                            throw std::runtime_error(av::path_text(path) + ": compressed pack too large");
+                        if (r == 0) break;
+                    }
+                }
+                PackGuard guard;
+                AvError err{};
+                if (!av_pack_read_bytes(bytes.data(), bytes.size(), &guard.pack, &err))
+                    throw std::runtime_error(av::path_text(path) + ": " + take_error(err));
+                return from_ffi_pack(guard.pack);
+            }
+            if (std::memcmp(magic, "AIMVALPK", 8) != 0) {
+                static constexpr char hex[] = "0123456789abcdef";
+                std::string shown;
+                for (char c : magic) {
+                    const auto v = static_cast<unsigned char>(c);
+                    shown += hex[v >> 4];
+                    shown += hex[v & 15];
+                }
+                throw std::runtime_error(av::path_text(path) + ": unknown pack magic " + shown + " (expected AIMVALPK)");
+            }
+        }
+    }
     const auto start = av::asset_trace::now();
     PackGuard guard;
     AvError err{};

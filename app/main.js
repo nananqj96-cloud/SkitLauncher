@@ -2,7 +2,8 @@
 // Desktop wrapper for the offline open-aim game.
 // Serves the site folder on 127.0.0.1:8000 exactly like aim_offline.py and
 // opens http://localhost:8000/aim in a window.
-const { app, BrowserWindow, Menu, dialog, ipcMain, screen, session, shell } = require("electron");
+// coreLink: only there without Electron (aim-core-v1, electron-host.js).
+const { app, BrowserWindow, Menu, dialog, ipcMain, screen, session, shell, coreLink } = require("electron");
 const fs = require("fs");
 const http = require("http");
 const path = require("path");
@@ -18,7 +19,7 @@ const communityFeed = require("./community-feed");
 // game with no settings, drills or history (their data would still be there, but unread).
 const TEST_ROOT = path.join(__dirname, "..");
 if (!app.isPackaged) {
-  process.env.AIM_PROFILE = path.join(TEST_ROOT, "test-data");
+  process.env.AIM_PROFILE = process.env.AIM_TEST_PROFILE || path.join(TEST_ROOT, "test-data"); // AIM_TEST_PROFILE: throwaway test runs
   process.env.AIM_PORT = "8137";
 }
 
@@ -173,7 +174,7 @@ const KEY_LAYOUT_JS = fs.readFileSync(path.join(__dirname, "key-layout.js"), "ut
 const BUDDY_COLLECTION_JS = fs.readFileSync(path.join(__dirname, "buddy-collection.js"), "utf-8");
 // aim-rush-bots-v1: BOTS < n > row under the rank badge on the Aim Rush Layout 1 / 2 cards (aim-rush-bots-ui.js).
 const AIM_RUSH_BOTS_JS = fs.readFileSync(path.join(__dirname, "aim-rush-bots-ui.js"), "utf-8");
-// SkitLauncher mod: THE PRACTICCY silent-aim toggle (Right Shift).
+// SkitLauncher mod: THE PRACTICCY silent-aim toggle (Right Shift) + CPU Bots ALLIES FIRE pill.
 const PRACTICCY_JS = fs.readFileSync(path.join(__dirname, "practiccy-toggle.js"), "utf-8");
 const AIMVAL_CARD_JS = fs.readFileSync(path.join(__dirname, "aimval-card.js"), "utf-8"); // aimval-card-v1
 const PLAYER_TOOLS_JS = fs.readFileSync(path.join(__dirname, "player-tools.js"), "utf-8");
@@ -319,6 +320,7 @@ const UI_SCRIPTS = [
   ["RELEASE UPDATES", RELEASE_UPDATES_JS],
   ["VALORANT IMPORT", VALORANT_IMPORT_JS],
   ["BRAND NAME", BRAND_NAME_JS],
+  ["THE PRACTICCY", PRACTICCY_JS],
 ];
 // The startup screen goes in on its own, straight away (see createWindow).
 // Test copy: with the recorder on, each script runs under its own name so the slow-frame
@@ -376,14 +378,14 @@ function registerSkinLibrary() {
       await library.change(action,id,{count:list.length,progress,beforeCommit});
       const fresh = loader.refresh();
       prepareLobbyScripts(fresh);
-      nativeRoundApi?.skinsChanged();
-      return {list:fresh.list};
+      return {list:fresh.list,restart:nativeRoundApi?.skinsChanged() === true};
     } catch (error) {
       if (error.name === "AbortError") return {cancelled:true};
       console.warn("Collection skin change:",error.message);
       return {error:error.code === "ENOSPC" ? "Not enough disk space." :
         // skin-busy-v1: DOMException timeouts carry a numeric code, so they used to read as "busy".
         error.name === "TimeoutError" ? "The download took too long. Check your connection and try again." :
+        /HTTP (429|503)\)/.test(error.message) ? "GitHub is limiting downloads right now. Try again in a few minutes." :
         error.message === "fetch failed" || error.message === "terminated" ? "The connection to GitHub was lost. Try again." :
         ["EPERM","EBUSY","EACCES"].includes(error.code) ? "Another program is using the skin files (often antivirus). Wait a moment and try again." :
         error.code ? "Skin files are unavailable (" + error.code + "). Try again." : error.message};
@@ -1038,7 +1040,11 @@ async function handle(req, res) {
     let body = fs.readFileSync(file);
     // The Studio follows the interface language too (studio-lang-v1): same pack and translator as the game pages.
     if (path.extname(file).toLowerCase() === ".html") {
-      body = Buffer.from(body.toString("utf-8").replace(/<head[^>]*>/i, (m) => m + LANG_HEAD), "utf-8");
+      let html = body.toString("utf-8").replace(/<head[^>]*>/i, (m) => m + LANG_HEAD);
+      // studio-no-black-v1 (31 Dec 2026): the loading screen is in the page itself. From dom-ready it only came after all of
+      // the Studio's code had loaded, and until then the screen was black.
+      if (path.basename(file) === "index.html") html = html.replace(/<body[^>]*>/i, (m) => `${m}<script>${noCloseTag(STARTUP_SCREEN_RUN, "script")}</script>`);
+      body = Buffer.from(html, "utf-8");
     }
     res.writeHead(200, { "Content-Type": MIME[path.extname(file).toLowerCase()] || "application/octet-stream", "Content-Length": body.length, "Cache-Control": "no-cache" });
     res.end(req.method === "HEAD" ? undefined : body);
@@ -1324,7 +1330,7 @@ async function handle(req, res) {
   if (/^\/aim(\/|$)/.test(urlPath) && mime.startsWith("text/html")) {
     data = Buffer.from(data.toString("utf-8").replace(/<head[^>]*>/i, (m) => m + LANG_HEAD), "utf-8");
   }
-  if (/^\/aim\/?$/.test(urlPath) && mime.startsWith("text/html") && !/Electron\//.test(req.headers["user-agent"] || "")) {
+  if (/^\/aim\/?$/.test(urlPath) && mime.startsWith("text/html") && !/Electron\/|openVaim-WebView\//.test(req.headers["user-agent"] || "")) {
     data = Buffer.from(themedForBrowser(data.toString("utf-8")), "utf-8");
   }
   res.writeHead(200, {
@@ -1338,7 +1344,8 @@ async function handle(req, res) {
 
 function startServer() {
   return new Promise((resolveStart, rejectStart) => {
-    const server = http.createServer(handle);
+    const server = http.createServer(coreLink ? coreLink.listener(handle) : handle);
+    coreLink?.attach(server);
     server.once("error", rejectStart);
     server.listen(PORT, HOST, () => resolveStart(server));
   });
@@ -2229,6 +2236,24 @@ app.whenReady().then(async () => {
     app.quit();
     return;
   }
+  const serve = async () => {
+    try {
+      await startServer();
+      return true;
+    } catch (err) {
+      const msg = err && err.code === "EADDRINUSE"
+        ? `Port ${PORT} is already in use by another program.\n\nClose it (for example a running aim_offline.py) and start AimTrainer again, or start it on another port with --port=<number> (for example --port=8001). Settings and training history are saved per port, and Discord sign-in for the Community Workshop only works on the usual port.`
+        : err && err.code === "EACCES"
+        // odd-pcs-v1: Hyper-V, WSL and Docker make Windows reserve port ranges that can include ours.
+        ? `Windows does not let openVaim use port ${PORT}. This usually happens when Hyper-V, WSL, Docker or a VPN has reserved it.\n\nRestart your PC and start openVaim again. If it still happens, open Command Prompt as administrator and run these two lines, then start openVaim:\nnet stop winnat\nnet start winnat`
+        : `Could not start the local game server on port ${PORT}:\n${err && err.message}`;
+      dialog.showErrorBox("openVaim", msg);
+      app.quit();
+      return false;
+    }
+  };
+  // one-window-setup-v1: without Electron the download page below comes from this server too, so it starts first.
+  if (coreLink && !(await serve())) return;
   // game-files-v1: the setup leaves out the big files (maps, skins, native packs); fetch any that are missing.
   let gameFilesWindow = { close() {} };
   if (app.isPackaged && process.platform !== "darwin") { // mac-setup.js did this
@@ -2242,19 +2267,7 @@ app.whenReady().then(async () => {
   } finally {
     skinProgress.finish();
   }
-  try {
-    await startServer();
-  } catch (err) {
-    const msg = err && err.code === "EADDRINUSE"
-      ? `Port ${PORT} is already in use by another program.\n\nClose it (for example a running aim_offline.py) and start AimTrainer again, or start it on another port with --port=<number> (for example --port=8001). Settings and training history are saved per port, and Discord sign-in for the Community Workshop only works on the usual port.`
-      : err && err.code === "EACCES"
-      // odd-pcs-v1: Hyper-V, WSL and Docker make Windows reserve port ranges that can include ours.
-      ? `Windows does not let openVaim use port ${PORT}. This usually happens when Hyper-V, WSL, Docker or a VPN has reserved it.\n\nRestart your PC and start openVaim again. If it still happens, open Command Prompt as administrator and run these two lines, then start openVaim:\nnet stop winnat\nnet start winnat`
-      : `Could not start the local game server on port ${PORT}:\n${err && err.message}`;
-    dialog.showErrorBox("openVaim", msg);
-    app.quit();
-    return;
-  }
+  if (!coreLink && !(await serve())) return;
   registerSkinLibrary();
   mainWindow = createWindow(ORIGIN + START_PATH);
   skinProgress.close();
