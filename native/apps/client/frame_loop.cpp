@@ -680,7 +680,15 @@ nlohmann::json run(const Options& options, const Settings& settings,
     if (!options.viewmodel.empty()) {
         const auto root = av::executable_folder();
         const auto pack = viewmodel_pack(root, options.viewmodel);
-        viewmodel = std::make_shared<av::Viewmodel>(renderer.device(), pack, root, viewmodel_id(pack, options.viewmodel));
+        // SkitLauncher fix (v2.1.9): release viewmodel packs locked in the private AIMLOCK1
+        // container cannot be read by this source-built engine; degrade to no viewmodel
+        // instead of aborting the whole round during asset preparation.
+        try {
+            viewmodel = std::make_shared<av::Viewmodel>(renderer.device(), pack, root, viewmodel_id(pack, options.viewmodel));
+        } catch (const std::exception& error) {
+            av::log(av::LogLevel::warning, std::format("Viewmodel {} unavailable: {}", av::path_text(pack), error.what()));
+            viewmodel.reset();
+        }
     }
     if (options.map_mode == MapMode::free_camera) {
         const auto root = av::executable_folder();
@@ -1503,9 +1511,9 @@ nlohmann::json run(const Options& options, const Settings& settings,
             try {
                 load_slot_pack(skin);
             } catch (const std::exception& error) {
-                if ((options.play_test && !options.script) || !options.viewmodel.empty()) {
-                    throw;
-                }
+                // SkitLauncher fix (v2.1.9): upstream rethrows here in play-test/viewmodel
+                // modes; with AIMLOCK1-locked release packs that aborts the round. Fall
+                // through to the status+fallback handling below instead.
                 av::log(av::LogLevel::warning,
                         std::format("Viewmodel pack {} failed to load for slot {}: {}",
                                     av::path_text(skin.pack), slot, error.what()));
