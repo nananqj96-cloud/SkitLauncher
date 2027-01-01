@@ -1,0 +1,399 @@
+{
+ "item": {
+  "createTime": "2026-12-01 12:00:00",
+  "description": "SkitLauncher mod: 4 allied CPU bots push A Main with you against 5 defender bots (allies and enemies fight each other; you only fight the defenders). Press Right Shift to toggle THE PRACTICCY silent aim.",
+  "docBytes": 3610,
+  "featured": false,
+  "mapId": "ascent",
+  "name": "CPU Bots 5v5 — Ascent A Main attack",
+  "parSeconds": null,
+  "playCount": 146683,
+  "sceneKey": "set-2a320205222c6ab7",
+  "shareCode": "2a320205222c6ab7",
+  "sort": 0,
+  "status": 1,
+  "type": "aim",
+  "updateTime": "2026-12-01 12:00:00"
+ },
+ "scene": {
+  "authorNickname": "uncs",
+  "authorUid": "uncs",
+  "blockCount": 2,
+  "createTime": "2026-12-01 12:00:00",
+  "description": "SkitLauncher mod: 4 allied CPU bots push A Main with you against 5 defender bots (allies and enemies fight each other; you only fight the defenders). Press Right Shift to toggle THE PRACTICCY silent aim.",
+  "doc": {
+   "schemaVersion": 2,
+   "meta": {
+    "id": "ws-mugpz2un-1vonzom",
+    "name": "CPU Bots 5v5 — Ascent A Main attack",
+    "seed": 760274574,
+    "createdAt": 0
+   },
+   "environment": {
+    "skyColor": "#111820",
+    "fogNear": 14,
+    "fogFar": 33,
+    "ambientIntensity": 1.55,
+    "keyLightIntensity": 2.2,
+    "fogEnabled": false,
+    "map": "ascent"
+   },
+   "blocks": [
+    {
+     "id": "ground",
+     "shape": "plane",
+     "position": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+     },
+     "rotationY": 0,
+     "size": {
+      "x": 40,
+      "y": 0.4,
+      "z": 45
+     },
+     "color": "#18222b",
+     "collidable": true
+    },
+    {
+     "id": "block-1",
+     "shape": "box",
+     "position": {
+      "x": -29,
+      "y": 6.5,
+      "z": -44.2
+     },
+     "rotationY": 0,
+     "size": {
+      "x": 1,
+      "y": 5,
+      "z": 10
+     },
+     "color": "#3a4753",
+     "collidable": true,
+     "bulletCollidable": false,
+     "transparent": true
+    }
+   ],
+   "playerSpawn": {
+    "position": {
+     "x": -31,
+     "y": 4.00000033841821,
+     "z": -44.7
+    },
+    "yaw": 1.5707963267948966
+   },
+   "spawners": [
+    {
+     "id": "cpu-enemy-1",
+     "kind": "fixed",
+     "actorTemplateId": "actor-1",
+     "position": {
+      "x": -51.6,
+      "y": 4.00000030040741,
+      "z": -63
+     },
+     "size": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+     },
+     "maxAlive": 1,
+     "spawnDelay": [
+      0.2,
+      0.5
+     ],
+     "name": "A Main 2",
+     "faceTarget": true
+    },
+    {
+     "id": "cpu-enemy-2",
+     "kind": "fixed",
+     "actorTemplateId": "actor-1",
+     "position": {
+      "x": -63.1,
+      "y": 4.439718587057932,
+      "z": -70.1
+     },
+     "size": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+     },
+     "maxAlive": 1,
+     "spawnDelay": [
+      0.2,
+      0.5
+     ],
+     "name": "A Site 1",
+     "faceTarget": true
+    },
+    {
+     "id": "cpu-enemy-3",
+     "kind": "fixed",
+     "actorTemplateId": "actor-1",
+     "position": {
+      "x": -70.7,
+      "y": 5.0000002900759375,
+      "z": -70.2
+     },
+     "size": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+     },
+     "maxAlive": 1,
+     "spawnDelay": [
+      0.2,
+      0.5
+     ],
+     "name": "A Site 2",
+     "faceTarget": true
+    },
+    {
+     "id": "cpu-enemy-4",
+     "kind": "fixed",
+     "actorTemplateId": "actor-1",
+     "position": {
+      "x": -73.3,
+      "y": 5.000000186761221,
+      "z": -67.3
+     },
+     "size": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+     },
+     "maxAlive": 1,
+     "spawnDelay": [
+      0.2,
+      0.5
+     ],
+     "name": "A Site 3",
+     "faceTarget": true
+    },
+    {
+     "id": "cpu-enemy-5",
+     "kind": "fixed",
+     "actorTemplateId": "actor-1",
+     "position": {
+      "x": -75.3,
+      "y": 5.00000010728836,
+      "z": -56
+     },
+     "size": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+     },
+     "maxAlive": 1,
+     "spawnDelay": [
+      0.2,
+      0.5
+     ],
+     "name": "A Site 6",
+     "faceTarget": true
+    },
+    {
+     "id": "cpu-ally-1",
+     "kind": "fixed",
+     "actorTemplateId": "actor-ally",
+     "position": {
+      "x": -28.5,
+      "y": 4,
+      "z": -42.5
+     },
+     "size": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+     },
+     "maxAlive": 1,
+     "spawnDelay": [
+      0.2,
+      0.5
+     ],
+     "faceTarget": false,
+     "name": "Ally 1"
+    },
+    {
+     "id": "cpu-ally-2",
+     "kind": "fixed",
+     "actorTemplateId": "actor-ally",
+     "position": {
+      "x": -28.8,
+      "y": 4,
+      "z": -46.8
+     },
+     "size": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+     },
+     "maxAlive": 1,
+     "spawnDelay": [
+      0.2,
+      0.5
+     ],
+     "faceTarget": false,
+     "name": "Ally 2"
+    },
+    {
+     "id": "cpu-ally-3",
+     "kind": "fixed",
+     "actorTemplateId": "actor-ally",
+     "position": {
+      "x": -27.5,
+      "y": 4,
+      "z": -44.2
+     },
+     "size": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+     },
+     "maxAlive": 1,
+     "spawnDelay": [
+      0.2,
+      0.5
+     ],
+     "faceTarget": false,
+     "name": "Ally 3"
+    },
+    {
+     "id": "cpu-ally-4",
+     "kind": "fixed",
+     "actorTemplateId": "actor-ally",
+     "position": {
+      "x": -29.5,
+      "y": 4,
+      "z": -48.5
+     },
+     "size": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+     },
+     "maxAlive": 1,
+     "spawnDelay": [
+      0.2,
+      0.5
+     ],
+     "faceTarget": false,
+     "name": "Ally 4"
+    }
+   ],
+   "actors": [
+    {
+     "id": "actor-1",
+     "name": "Armed static non-respawning bot",
+     "body": {
+      "shape": "humanoid",
+      "headSize": 1,
+      "bodyWidth": 0.44,
+      "bodyHeight": 0,
+      "look": "kr",
+      "weapon": "vandal"
+     },
+     "color": "#ff4655",
+     "behaviors": [
+      {
+       "kind": "respawn",
+       "delay": [
+        0.4,
+        0.9
+       ],
+       "mode": "never"
+      },
+      {
+       "kind": "shooter",
+       "difficulty": "hard",
+       "reaction": [
+        0.17,
+        0.23
+       ],
+       "cadence": "weapon",
+       "aimErrorDeg": 1.1,
+       "maxRangeM": 80,
+       "engage": "stop",
+       "resumeDelay": [
+        0.4,
+        0.8
+       ]
+      }
+     ]
+    },
+    {
+     "id": "actor-ally",
+     "name": "Allied CPU bot (SkitLauncher)",
+     "body": {
+      "shape": "humanoid",
+      "headSize": 1,
+      "bodyWidth": 0.44,
+      "bodyHeight": 0,
+      "look": "kr",
+      "weapon": "vandal"
+     },
+     "color": "#4da3ff",
+     "behaviors": [
+      {
+       "kind": "respawn",
+       "delay": [
+        0.4,
+        0.9
+       ],
+       "mode": "never"
+      },
+      {
+       "kind": "path",
+       "waypoints": [
+        {
+         "x": -38,
+         "y": 4,
+         "z": -48
+        },
+        {
+         "x": -47,
+         "y": 4,
+         "z": -55
+        },
+        {
+         "x": -56,
+         "y": 4,
+         "z": -62
+        },
+        {
+         "x": -64,
+         "y": 4.4,
+         "z": -68
+        }
+       ],
+       "loop": false,
+       "speed": 5.4,
+       "counterStrafe": true,
+       "pauses": []
+      }
+     ]
+    }
+   ],
+   "rules": {
+    "duration": 120,
+    "scoring": "clicking",
+    "weapon": "vandal",
+    "playerMovable": true,
+    "fireMode": "hold",
+    "playerDeath": "endRound",
+    "cpuBots": {}
+   }
+  },
+  "docBytes": 3610,
+  "name": "CPU Bots 5v5 — Ascent A Main attack",
+  "playCount": 107733,
+  "sceneHash": "02b6002f15c15fea",
+  "sceneKey": "set-2a320205222c6ab7",
+  "schemaVersion": 2,
+  "shareCode": "2a320205222c6ab7",
+  "updateTime": "2026-12-01 12:00:00"
+ }
+}

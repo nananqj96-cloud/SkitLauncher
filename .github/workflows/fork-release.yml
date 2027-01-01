@@ -1,0 +1,94 @@
+name: Build SkitLauncher installer
+
+# SkitLauncher fork build: web engine only. The big content roots
+# (site/aim-maps, site/aim-viewmodel) are not in git; the content list is taken
+# from the upstream v2.0.0 manifest and the installed game downloads those
+# files from the upstream release packs on first start. Originally based on
+# upstream's windows-installer.yml (unkwsr/open-aim), minus signing/native.
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fork-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - name: Download the upstream v2.0.0 content manifest
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/content"
+          gh release download v2.0.0 --repo unkwsr/open-aim \
+            --pattern openVaim-manifest.json --dir "$RUNNER_TEMP/content"
+
+      - name: Game files come from upstream packs, updates from this fork
+        shell: bash
+        run: |
+          node -e "const fs=require('fs');const p='app/package.json';const d=JSON.parse(fs.readFileSync(p,'utf8'));d.openVaimContentRepository='unkwsr/open-aim';d.openVaimReleaseRepository='nananqj96-cloud/SkitLauncher';fs.writeFileSync(p,JSON.stringify(d,null,2)+'\n')"
+
+      - name: Build the scenario list (includes CPU Bots 5v5)
+        run: node scripts/build-scenarios.mjs
+
+      - name: Content list and terrain files from the upstream manifest
+        run: node scripts/ci-content.mjs --manifest ${{ runner.temp }}/content/openVaim-manifest.json
+
+      - name: Web build only — drop native-engine content from the download list
+        shell: bash
+        run: |
+          node -e "const fs=require('fs');const p='app/content-list.json';const d=JSON.parse(fs.readFileSync(p,'utf8'));d.files=d.files.filter(f=>!f[0].startsWith('native/'));fs.writeFileSync(p,JSON.stringify(d))"
+
+      - name: Install app dependencies
+        working-directory: app
+        run: npm ci
+
+      - name: Build the NSIS installer
+        working-directory: app
+        run: npx electron-builder --win nsis --publish never
+
+      - name: Upload the installer as a job artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SkitLauncher-Setup
+          path: app/dist/*.exe
+          if-no-files-found: error
+
+      - name: Publish the GitHub release (tags only)
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > release-notes.md <<'EOF'
+          SkitLauncher — modded fork of openVaim v2.0.0 (web engine build).
+
+          Mods included:
+          - **CPU Bots 5v5** scenario (Ascent A Main): 4 allied CPU bots push with you against 5 defender bots. Allies and enemies fight each other; your shots only hit defenders.
+          - **THE PRACTICCY**: built-in silent aim. Press **Right Shift** to toggle — shots snap to the nearest visible enemy's head. No wall shots (targets behind cover are never chosen). The on-pill shows in the corner when active.
+
+          First start downloads the game content (~11 GB) from the upstream openVaim v2.0.0 packs — that is upstream's normal flow, it just happens on first launch instead of inside the setup. Unsigned installer.
+          EOF
+          if gh release view "${{ github.ref_name }}" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "${{ github.ref_name }}" app/dist/*.exe --clobber --repo "${{ github.repository }}"
+          else
+            gh release create "${{ github.ref_name }}" app/dist/*.exe \
+              --repo "${{ github.repository }}" \
+              --title "SkitLauncher ${{ github.ref_name }}" \
+              --notes-file release-notes.md
+          fi
