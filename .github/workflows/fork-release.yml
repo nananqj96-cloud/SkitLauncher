@@ -110,14 +110,18 @@ jobs:
           npx electron-builder --win nsis --publish never 2>&1 | Tee-Object -FilePath ../installer-build.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Build the MSI installer (best effort)
-        id: build-msi
-        continue-on-error: true
+      - name: Package portable ZIP fallback
+        id: build-zip
         shell: pwsh
         working-directory: app
         run: |
-          npx electron-builder --win msi --publish never 2>&1 | Tee-Object -FilePath installer-msi.log
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          try {
+            Compress-Archive -Path dist\win-unpacked\* -DestinationPath dist\openVaim-portable.zip -CompressionLevel Optimal -ErrorAction Stop
+          } catch {
+            $_ | Out-File zip.log -Append
+            throw
+          }
+          Get-Item dist\openVaim-portable.zip | Select-Object Name, Length | Format-Table -AutoSize | Out-String | Write-Host
 
       - name: Verify the NSIS installer actually installs
         shell: pwsh
@@ -142,7 +146,7 @@ jobs:
           name: SkitLauncher-Setup
           path: |
             app/dist/*.exe
-            app/dist/*.msi
+            app/dist/*.zip
           if-no-files-found: warn
 
       - name: Publish the GitHub release (tags only)
@@ -158,9 +162,9 @@ jobs:
           - **CPU Bots 5v5** scenario (Ascent, no time limit): a Valorant-style 5v5. Your 4 allied CPU bots call a random site (A or B) each match and push it with you against 5 defenders split 3 on A / 2 on B. Allies and enemies fight each other; your shots only hit defenders. The **ALLIES FIRE** pill (bottom right) turns your whole team's shooting off so you can kill the enemy team yourself — they still push.
           - **THE PRACTICCY**: built-in silent aim. Press **Right Shift** to toggle — shots redirect to the nearest visible enemy's head (web and native engines; your camera never moves). No wall shots (targets behind cover are never chosen). The on-pill shows in the corner when active.
 
-          First start downloads the game content (~11 GB) from the upstream openVaim v2.0.0 packs — that is upstream's normal flow, it just happens on first launch instead of inside the setup. If the NSIS setup is blocked by antivirus while extracting (an \"error writing file\" temp-folder failure), use openVaim-Setup.msi instead. Unsigned installer.
+          First start downloads the game content (~11 GB) from the upstream openVaim v2.0.0 packs — that is upstream's normal flow, it just happens on first launch instead of inside the setup. If the NSIS setup is blocked by antivirus while extracting (an \"error writing file\" temp-folder failure), download openVaim-portable.zip, extract it anywhere and run openVaim.exe from the extracted folder. Unsigned installer.
           EOF
-          ASSETS=(app/dist/*.exe); [ -f app/dist/*.msi ] && ASSETS+=(app/dist/*.msi)
+          ASSETS=(app/dist/*.exe); [ -f app/dist/*.zip ] && ASSETS+=(app/dist/*.zip)
           if gh release view "${{ github.ref_name }}" --repo "${{ github.repository }}" >/dev/null 2>&1; then
             gh release upload "${{ github.ref_name }}" "${ASSETS[@]}" --clobber --repo "${{ github.repository }}"
           else
@@ -171,13 +175,13 @@ jobs:
           fi
 
       - name: Publish build log diagnostics draft release
-        if: ${{ always() && (steps.build-native.outcome == 'failure' || steps.build-installer.outcome == 'failure' || steps.build-msi.outcome == 'failure') }}
+        if: ${{ always() && (steps.build-native.outcome == 'failure' || steps.build-installer.outcome == 'failure' || steps.build-zip.outcome == 'failure') }}
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           $lines = @()
-          foreach ($f in @("build-native.log", "installer-build.log", "app\installer-msi.log")) {
+          foreach ($f in @("build-native.log", "installer-build.log", "app\zip.log")) {
             if (Test-Path $f) { $lines += "===== $f (tail) ====="; $lines += Get-Content $f -Tail 120 }
           }
           $body = ($lines -join "`n")
