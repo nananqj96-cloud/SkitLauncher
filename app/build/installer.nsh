@@ -14,6 +14,11 @@
     ; keeps resources\native locked and the old uninstaller fails ("Failed to uninstall old application files: 2").
     nsExec::Exec '"$SYSDIR\taskkill.exe" /F /IM aimval-engine.exe'
     Pop $0
+    ; SkitLauncher: also force-close a leftover/tray app process so the assisted
+    ; installer does not stop on "cannot be closed" for a zombie openVaim.exe.
+    nsExec::Exec '"$SYSDIR\taskkill.exe" /F /T /IM "${APP_EXECUTABLE_FILENAME}"'
+    Pop $0
+    Sleep 1000
   !macroend
 
   ; update-locked-files-v1: a player's update to 1.6.0 stopped with "Error launching installer" then "Failed to
