@@ -31,7 +31,7 @@ enum CtrlId {
     IDC_PROD_TITLE, IDC_PROD_CARD1, IDC_PROD_NAME, IDC_PROD_STATUS, IDC_PROD_DESC,
     IDC_PROD_CARD2, IDC_PROD_SOON, IDC_BTN_LOAD, IDC_PROGRESS, IDC_LOAD_STATUS, IDC_BTN_LOGOUT_P,
     IDC_MAIN_TITLE, IDC_BTN_LOGOUT_M, IDC_CHK_SILENT, IDC_CHK_ESP, IDC_CHK_ALLIES,
-    IDC_STATUS_PROC, IDC_STATUS_INST, IDC_BTN_RESTART, IDC_BTN_LAUNCH, IDC_BTN_BACK, IDC_BTN_QUIT, IDC_BTN_CHOOSE, IDC_BTN_INJECT,
+    IDC_STATUS_PROC, IDC_STATUS_INST, IDC_BTN_RESTART, IDC_BTN_LAUNCH, IDC_BTN_BACK, IDC_BTN_QUIT, IDC_BTN_CHOOSE, IDC_BTN_INJECT, IDC_BTN_EXTRACT,
     IDC_LOG, IDC_HINT
 };
 
@@ -554,6 +554,220 @@ static LRESULT CALLBACK HookProc(int nCode, WPARAM wParam, LPARAM lParam) {
     return CallNextHookEx(g_hook, nCode, wParam, lParam);
 }
 
+
+// ---------------------------------------------------------------------------
+// Source dump: zip the install tree (code + assets) to a chosen file.
+// Skips downloaded multi-GB content and compiled binaries; the zip's
+// SOURCE-MANIFEST.txt explains every skip. Store-only ZIP (no compression
+// lib needed), UTF-8 names.
+// ---------------------------------------------------------------------------
+static uint32_t Crc32Update(const unsigned char* data, size_t len, uint32_t crc) {
+    static uint32_t table[256];
+    static bool init = false;
+    if (!init) {
+        for (uint32_t n = 0; n < 256; ++n) {
+            uint32_t c = n;
+            for (int k = 0; k < 8; ++k) c = (c & 1) ? (0xEDB88320u ^ (c >> 1)) : (c >> 1);
+            table[n] = c;
+        }
+        init = true;
+    }
+    for (size_t i = 0; i < len; ++i) crc = table[(crc ^ data[i]) & 0xFF] ^ (crc >> 8);
+    return crc;
+}
+
+static std::string ToUtf8(const std::wstring& w) {
+    if (w.empty()) return {};
+    int need = WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), nullptr, 0, nullptr, nullptr);
+    std::string s(static_cast<size_t>(std::max(need, 0)), '\0');
+    if (need > 0) WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), s.data(), need, nullptr, nullptr);
+    return s;
+}
+
+static void Put16(std::ofstream& o, uint16_t v) {
+    char b[2] = {static_cast<char>(v & 0xFF), static_cast<char>((v >> 8) & 0xFF)};
+    o.write(b, 2);
+}
+static void Put32(std::ofstream& o, uint32_t v) {
+    char b[4] = {static_cast<char>(v & 0xFF), static_cast<char>((v >> 8) & 0xFF),
+                 static_cast<char>((v >> 16) & 0xFF), static_cast<char>((v >> 24) & 0xFF)};
+    o.write(b, 4);
+}
+
+struct ZipEntryInfo {
+    std::string name;
+    uint32_t crc = 0, size = 0, offset = 0, dosTime = 0, dosDate = 0;
+};
+
+static void DosNow(uint32_t& dosTime, uint32_t& dosDate) {
+    SYSTEMTIME st{};
+    GetLocalTime(&st);
+    dosTime = static_cast<uint32_t>((st.wHour << 11) | (st.wMinute << 5) | (st.wSecond / 2));
+    dosDate = static_cast<uint32_t>(((st.wYear - 1980) << 9) | (st.wMonth << 5) | st.wDay);
+}
+
+static bool ExtractSourceZip(const fs::path& installRoot, const fs::path& zipPath, std::wstring& summary) {
+    fs::path resources = installRoot / L"resources";
+    std::error_code ec;
+    if (!fs::is_directory(resources, ec)) {
+        summary = L"resources folder not found at " + installRoot.wstring();
+        return false;
+    }
+    struct Item { fs::path full; std::string rel; };
+    std::vector<Item> items;
+    std::vector<std::string> skipped;
+    for (auto it = fs::recursive_directory_iterator(resources, fs::directory_options::skip_permission_denied, ec);
+         !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+        const fs::path p = it->path();
+        fs::path relPath = fs::relative(p, resources, ec);
+        if (ec) continue;
+        if (it->is_directory(ec)) {
+            std::wstring r = Lower(relPath.wstring());
+            if (r == L"site\\aim-maps" || r == L"site\\aim-viewmodel" || r == L"native\\assets-local") {
+                skipped.push_back(ToUtf8(relPath.wstring()) + "/ (downloaded content, fetched on first start)");
+                it.disable_recursion_pending();
+            }
+            continue;
+        }
+        if (!it->is_regular_file(ec)) continue;
+        std::wstring fname = Lower(p.filename().wstring());
+        uint64_t sz = fs::file_size(p, ec);
+        std::string relUtf8 = ToUtf8(relPath.wstring());
+        if (fname == L"node.exe") { skipped.push_back(relUtf8 + " (runtime binary)"); continue; }
+        if (p.extension() == L".exe") { skipped.push_back(relUtf8 + " (compiled binary; C++ source is in the GitHub repo)"); continue; }
+        if (sz > 512ull * 1024 * 1024) { skipped.push_back(relUtf8 + " (oversized file skipped)"); continue; }
+        items.push_back({p, relUtf8});
+    }
+    if (items.size() + 1 > 65535) {
+        summary = L"Too many files to zip (" + std::to_wstring(items.size()) + L").";
+        return false;
+    }
+    std::string manifest;
+    manifest += "openVaim / SkitLauncher - extracted install tree\n";
+    manifest += "Generated by THE PRACTICCY Loader from: " + ToUtf8(installRoot.wstring()) + "\n\n";
+    manifest += "WHAT IS SOURCE (readable)\n";
+    manifest += "- resources/app/*.js, *.cjs, *.mjs : game main-process source\n";
+    manifest += "- resources/site/local/*.mjs     : game modules (bridges, bots, screens)\n";
+    manifest += "- *.html / *.css / *.json        : page assets and data\n\n";
+    manifest += "WHAT IS BUNDLED (minified build output, included as-is)\n";
+    manifest += "- resources/site/next/js/*.js, resources/site/_assets/**, resources/base/**\n\n";
+    manifest += "NOT INCLUDED (see list below)\n";
+    manifest += "- Downloaded content (site/aim-maps, site/aim-viewmodel, native/assets-local): fetched from upstream release packs on first start.\n";
+    manifest += "- Compiled binaries (*.exe, node.exe): engine C++ source lives in the GitHub repo (native/):\n";
+    manifest += "  https://github.com/nananqj96-cloud/SkitLauncher\n";
+    manifest += "- Oversized files over 512 MB.\n\n";
+    manifest += "Files in zip: " + std::to_string(items.size() + 1) + "\n";
+    manifest += "Skipped: " + std::to_string(skipped.size()) + "\n";
+    for (const auto& sk : skipped) manifest += "  SKIP " + sk + "\n";
+
+    std::ofstream out(zipPath, std::ios::binary | std::ios::trunc);
+    if (!out) { summary = L"Cannot create " + zipPath.wstring(); return false; }
+    std::vector<ZipEntryInfo> entries;
+    auto writeEntry = [&](const std::string& name, const fs::path* filePath, const std::string* dataPtr) -> bool {
+        ZipEntryInfo e;
+        e.name = name;
+        DosNow(e.dosTime, e.dosDate);
+        e.offset = static_cast<uint32_t>(out.tellp());
+        uint32_t crc = 0xFFFFFFFFu;
+        uint64_t total = 0;
+        char buf[65536];
+        if (dataPtr) {
+            crc = Crc32Update(reinterpret_cast<const unsigned char*>(dataPtr->data()), dataPtr->size(), crc);
+            total = dataPtr->size();
+        } else {
+            std::ifstream in(*filePath, std::ios::binary);
+            if (!in) return false;
+            while (in) {
+                in.read(buf, sizeof(buf));
+                std::streamsize n = in.gcount();
+                if (n <= 0) break;
+                crc = Crc32Update(reinterpret_cast<unsigned char*>(buf), static_cast<size_t>(n), crc);
+                total += static_cast<uint64_t>(n);
+            }
+            if (total > 0xFFFFFFFFull) return false;
+            in.clear();
+            in.seekg(0, std::ios::beg);
+        }
+        e.size = static_cast<uint32_t>(total);
+        e.crc = crc ^ 0xFFFFFFFFu;
+        Put32(out, 0x04034b50u); Put16(out, 20); Put16(out, 0x0800); Put16(out, 0);
+        Put16(out, static_cast<uint16_t>(e.dosTime)); Put16(out, static_cast<uint16_t>(e.dosDate));
+        Put32(out, e.crc); Put32(out, e.size); Put32(out, e.size);
+        Put16(out, static_cast<uint16_t>(name.size())); Put16(out, 0);
+        out.write(name.data(), name.size());
+        if (dataPtr) {
+            out.write(dataPtr->data(), dataPtr->size());
+        } else {
+            std::ifstream in(*filePath, std::ios::binary);
+            if (!in) return false;
+            while (in) {
+                in.read(buf, sizeof(buf));
+                std::streamsize n = in.gcount();
+                if (n <= 0) break;
+                out.write(buf, n);
+            }
+        }
+        entries.push_back(e);
+        return out.good();
+    };
+
+    if (!writeEntry("SOURCE-MANIFEST.txt", nullptr, &manifest)) { summary = L"Write failed (manifest)."; return false; }
+    for (const auto& it : items) {
+        if (!writeEntry(it.rel, &it.full, nullptr)) {
+            summary = L"Write failed at " + it.rel + L" (file may be locked — close the game and retry).";
+            return false;
+        }
+    }
+    std::streampos cdStartPos = out.tellp();
+    for (const auto& e : entries) {
+        Put32(out, 0x02014b50u); Put16(out, 20); Put16(out, 20); Put16(out, 0x0800); Put16(out, 0);
+        Put16(out, static_cast<uint16_t>(e.dosTime)); Put16(out, static_cast<uint16_t>(e.dosDate));
+        Put32(out, e.crc); Put32(out, e.size); Put32(out, e.size);
+        Put16(out, static_cast<uint16_t>(e.name.size())); Put16(out, 0); Put16(out, 0); Put16(out, 0); Put16(out, 0);
+        Put32(out, 0); Put32(out, e.offset);
+        out.write(e.name.data(), e.name.size());
+    }
+    std::streampos cdEndPos = out.tellp();
+    Put32(out, 0x06054b50u); Put16(out, 0); Put16(out, 0);
+    Put16(out, static_cast<uint16_t>(entries.size())); Put16(out, static_cast<uint16_t>(entries.size()));
+    Put32(out, static_cast<uint32_t>(cdEndPos - cdStartPos)); Put32(out, static_cast<uint32_t>(cdStartPos));
+    Put16(out, 0);
+    out.close();
+    uint64_t zipSize = fs::file_size(zipPath, ec);
+    summary = L"Source ZIP written: " + std::to_wstring(items.size() + 1) + L" files (" +
+              std::to_wstring(zipSize / (1024 * 1024)) + L" MB), " +
+              std::to_wstring(skipped.size()) + L" skipped (see SOURCE-MANIFEST.txt).";
+    return true;
+}
+
+static void DoExtractSource() {
+    ReadChecks();
+    SaveConfig();
+    if (!ResolveInstall(g_installRoot) || g_appDir.empty()) {
+        MessageBoxW(g_hwnd, L"Game install not found. Install SkitLauncher first (or use Choose openVaim.exe…).", L"THE PRACTICCY Loader", MB_OK | MB_ICONWARNING);
+        return;
+    }
+    wchar_t fileBuf[32768] = {};
+    std::wstring suggested = (g_installRoot / L"openvaim-source.zip").wstring();
+    if (suggested.size() < 32000) wcscpy_s(fileBuf, suggested.c_str());
+    OPENFILENAMEW ofn{};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = g_hwnd;
+    ofn.lpstrFilter = L"ZIP archive\0*.zip\0All files\0*.*\0";
+    ofn.nFilterIndex = 1;
+    ofn.lpstrFile = fileBuf;
+    ofn.nMaxFile = 32768;
+    ofn.lpstrDefExt = L"zip";
+    ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY;
+    ofn.lpstrTitle = L"Save full source ZIP";
+    if (!GetSaveFileNameW(&ofn)) return;
+    Log(L"Extracting source to " + std::wstring(fileBuf) + L" …");
+    std::wstring summary;
+    bool ok = ExtractSourceZip(g_installRoot, fs::path(fileBuf), summary);
+    Log(summary);
+    MessageBoxW(g_hwnd, summary.c_str(), L"THE PRACTICCY Loader", ok ? (MB_OK | MB_ICONINFORMATION) : (MB_OK | MB_ICONERROR));
+}
+
 // ---------------------------------------------------------------------------
 // GUI: LOGIN -> PRODUCT -> MAIN screens, Right Shift hides everything.
 // ---------------------------------------------------------------------------
@@ -716,6 +930,7 @@ static LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
         MkCtrl(L"BUTTON", L"Products", BS_PUSHBUTTON | WS_TABSTOP, 286, 164, 80, 30, IDC_BTN_BACK, hwnd, g_fontBody, SCR_MAIN, false);
         MkCtrl(L"BUTTON", L"Quit", BS_PUSHBUTTON | WS_TABSTOP, 374, 164, 70, 30, IDC_BTN_QUIT, hwnd, g_fontBody, SCR_MAIN, false);
         MkCtrl(L"BUTTON", L"Choose openVaim.exe…", BS_PUSHBUTTON | WS_TABSTOP, 16, 200, 180, 24, IDC_BTN_CHOOSE, hwnd, g_fontBody, SCR_MAIN, false);
+        MkCtrl(L"BUTTON", L"Extract Source ZIP…", BS_PUSHBUTTON | WS_TABSTOP, 204, 200, 180, 24, IDC_BTN_EXTRACT, hwnd, g_fontBody, SCR_MAIN, false);
         g_log = MkCtrl(L"EDIT", L"", WS_BORDER | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL,
                        16, 230, 428, 52, IDC_LOG, hwnd, g_fontSmall, SCR_MAIN, false);
         MkCtrl(L"STATIC", L"Right Shift hides this loader completely. Feature changes apply on Inject.",
@@ -823,6 +1038,8 @@ static LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
                 MessageBoxW(hwnd, L"Install not found. Install SkitLauncher first.", L"THE PRACTICCY Loader", MB_OK | MB_ICONWARNING);
             }
             RefreshStatus();
+        } else if (id == IDC_BTN_EXTRACT) {
+            DoExtractSource();
         } else if (id == IDC_BTN_CHOOSE) {
             ChooseExe();
         } else if (id == IDC_BTN_BACK) {
