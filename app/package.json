@@ -1,7 +1,7 @@
 {
   "name": "aim-trainer",
   "productName": "openVaim",
-  "version": "2.1.10",
+  "version": "2.1.11",
   "description": "Offline desktop version of the open-aim trainer",
   "main": "main.js",
   "private": true,
