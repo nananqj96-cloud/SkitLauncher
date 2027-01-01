@@ -1,10 +1,12 @@
 name: Build SkitLauncher installer
 
-# SkitLauncher fork build: web engine only. The big content roots
-# (site/aim-maps, site/aim-viewmodel) are not in git; the content list is taken
-# from the upstream v2.0.0 manifest and the installed game downloads those
-# files from the upstream release packs on first start. Originally based on
-# upstream's windows-installer.yml (unkwsr/open-aim), minus signing/native.
+# SkitLauncher fork build: both engines. The original native engine
+# (aimval-engine.exe) is taken from upstream's official v2.0.0 installer, since
+# this fork is pinned to the v2.0.0 content set. The big content roots
+# (site/aim-maps, site/aim-viewmodel, native/assets-local) are not in git; the
+# content list is taken from the upstream v2.0.0 manifest and the installed
+# game downloads those files from the upstream release packs on first start.
+# Originally based on upstream's windows-installer.yml (unkwsr/open-aim).
 on:
   workflow_dispatch:
   push:
@@ -49,10 +51,26 @@ jobs:
       - name: Content list and terrain files from the upstream manifest
         run: node scripts/ci-content.mjs --manifest ${{ runner.temp }}/content/openVaim-manifest.json
 
-      - name: Web build only — drop native-engine content from the download list
+      - name: Stage the original native engine from the upstream installer
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          node -e "const fs=require('fs');const p='app/content-list.json';const d=JSON.parse(fs.readFileSync(p,'utf8'));d.files=d.files.filter(f=>!f[0].startsWith('native/'));fs.writeFileSync(p,JSON.stringify(d))"
+          mkdir -p "$RUNNER_TEMP/engine" app/build/native-engine
+          gh release download v2.0.0 --repo unkwsr/open-aim \
+            --pattern openVaim-Setup.exe --dir "$RUNNER_TEMP/engine"
+          7z x -y "$RUNNER_TEMP/engine/openVaim-Setup.exe" -o"$RUNNER_TEMP/engine/extracted" >/dev/null
+          ENGINE_HOME="$(dirname "$(find "$RUNNER_TEMP/engine/extracted" -name aimval-engine.exe | head -1)")"
+          if [ -z "$ENGINE_HOME" ] || [ ! -f "$ENGINE_HOME/aimval-engine.exe" ]; then
+            echo "aimval-engine.exe not found in the upstream installer" >&2; find "$RUNNER_TEMP/engine/extracted" -maxdepth 4 | head -50 >&2; exit 1
+          fi
+          cp -r "$ENGINE_HOME/." app/build/native-engine/
+          ls -la app/build/native-engine | head -20
+          if [ ! -f app/build/native-engine/vcruntime140.dll ]; then
+            echo "VC++ runtime DLLs missing from upstream engine folder, staging them from Visual Studio"
+            node scripts/copy-vc-runtime.mjs
+            cp app/build/vc-runtime/*.dll app/build/native-engine/
+          fi
 
       - name: Install app dependencies
         working-directory: app
