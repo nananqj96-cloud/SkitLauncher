@@ -77,7 +77,16 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path "app\build\native-engine" | Out-Null
-          $exe = Get-ChildItem -Recurse "$env:RUNNER_TEMP\engine\extracted" -Filter aimval-engine.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+          # electron-builder's NSIS payload is an inner 7z archive ($PLUGINSDIR\app-64.7z)
+          $seven = "C:\Program Files\7-Zip\7z.exe"
+          if (-not (Test-Path $seven)) { $seven = (Get-Command 7z -ErrorAction SilentlyContinue).Source }
+          $payload = Get-ChildItem -Recurse "$env:RUNNER_TEMP\engine\extracted" -Filter *.7z -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($payload) {
+            Write-Host "Extracting inner payload $($payload.FullName)"
+            & $seven x -y $payload.FullName "-o$env:RUNNER_TEMP\engine\payload" | Select-Object -Last 3
+            if ($LASTEXITCODE -ne 0) { throw "inner payload extraction failed ($LASTEXITCODE)" }
+          }
+          $exe = Get-ChildItem -Recurse "$env:RUNNER_TEMP\engine" -Filter aimval-engine.exe -ErrorAction SilentlyContinue | Select-Object -First 1
           if (-not $exe) {
             Get-ChildItem -Recurse "$env:RUNNER_TEMP\engine\extracted" -Depth 3 -ErrorAction SilentlyContinue | Select-Object -First 80 -ExpandProperty FullName | Write-Host
             throw "aimval-engine.exe not found in upstream installer"
