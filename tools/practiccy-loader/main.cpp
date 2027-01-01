@@ -613,7 +613,7 @@ static bool ExtractSourceZip(const fs::path& installRoot, const fs::path& zipPat
         summary = L"resources folder not found at " + installRoot.wstring();
         return false;
     }
-    struct Item { fs::path full; std::string rel; };
+    struct Item { fs::path full; std::string rel; std::wstring relWide; };
     std::vector<Item> items;
     std::vector<std::string> skipped;
     for (auto it = fs::recursive_directory_iterator(resources, fs::directory_options::skip_permission_denied, ec);
@@ -636,7 +636,7 @@ static bool ExtractSourceZip(const fs::path& installRoot, const fs::path& zipPat
         if (fname == L"node.exe") { skipped.push_back(relUtf8 + " (runtime binary)"); continue; }
         if (p.extension() == L".exe") { skipped.push_back(relUtf8 + " (compiled binary; C++ source is in the GitHub repo)"); continue; }
         if (sz > 512ull * 1024 * 1024) { skipped.push_back(relUtf8 + " (oversized file skipped)"); continue; }
-        items.push_back({p, relUtf8});
+        items.push_back({p, relUtf8, relPath.wstring()});
     }
     if (items.size() + 1 > 65535) {
         summary = L"Too many files to zip (" + std::to_wstring(items.size()) + L").";
@@ -714,7 +714,7 @@ static bool ExtractSourceZip(const fs::path& installRoot, const fs::path& zipPat
     if (!writeEntry("SOURCE-MANIFEST.txt", nullptr, &manifest)) { summary = L"Write failed (manifest)."; return false; }
     for (const auto& it : items) {
         if (!writeEntry(it.rel, &it.full, nullptr)) {
-            summary = L"Write failed at " + it.rel + L" (file may be locked — close the game and retry).";
+            summary = L"Write failed at " + it.relWide + L" (file may be locked — close the game and retry).";
             return false;
         }
     }
