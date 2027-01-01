@@ -92,18 +92,27 @@ jobs:
             Copy-Item "app\build\vc-runtime\*.dll" "app\build\native-engine\" -Force
           }
 
-      - name: Annotate extracted tree (diagnostics)
+      - name: Publish diagnostics draft release
         if: failure() && steps.stage-engine.outcome == 'failure'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-          JOB_ID: ${{ job.check_run_id }}
         run: |
-          $tree = (Get-ChildItem -Recurse "$env:RUNNER_TEMP\engine\extracted" -ErrorAction SilentlyContinue | Select-Object -First 120 -ExpandProperty FullName) -join "`n"
-          $staged = (Get-ChildItem "app\build\native-engine" -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name) -join ", "
-          $msg = "Stage step failed. Staged so far: $staged`nExtracted tree (first 120):`n$tree"
-          $body = @{ title = "Engine staging diagnostics"; message = $msg.Substring(0, [Math]::Min(20000, $msg.Length)); annotation_level = "warning"; path = ".github/workflows/fork-release.yml"; start_line = 55; end_line = 55 } | ConvertTo-Json
-          $body | gh api -X POST "repos/$env:GITHUB_REPOSITORY/check-runs/$env:JOB_ID/annotations" --input -
+          $lines = @("run: $env:GITHUB_RUN_ID")
+          $lines += "== staged (app\build\native-engine) =="
+          $lines += Get-ChildItem "app\build\native-engine" -ErrorAction SilentlyContinue | ForEach-Object { "$($_.Name) $($_.Length)" }
+          $lines += "== exe search in extracted =="
+          $lines += Get-ChildItem -Recurse "$env:RUNNER_TEMP\engine\extracted" -Filter *.exe -ErrorAction SilentlyContinue | Select-Object -First 30 -ExpandProperty FullName
+          $lines += "== tree depth 2 =="
+          $lines += Get-ChildItem -Recurse "$env:RUNNER_TEMP\engine\extracted" -Depth 2 -ErrorAction SilentlyContinue | Select-Object -First 150 -ExpandProperty FullName
+          $lines += "== copy-vc-runtime probe =="
+          $lines += & node scripts/copy-vc-runtime.mjs 2>&1 | Select-Object -Last 5
+          $lines += "vc-runtime dir:"
+          $lines += Get-ChildItem "app\build\vc-runtime" -ErrorAction SilentlyContinue | ForEach-Object { $_.Name }
+          $body = ($lines -join "`n")
+          $body = $body.Substring(0, [Math]::Min(100000, $body.Length))
+          $body | Set-Content diag.txt -Encoding utf8
+          gh release create "diag-$env:GITHUB_RUN_ID" --repo $env:GITHUB_REPOSITORY --draft --title "CI diagnostics $env:GITHUB_RUN_ID" --notes-file diag.txt
 
       - name: Install app dependencies
         working-directory: app
