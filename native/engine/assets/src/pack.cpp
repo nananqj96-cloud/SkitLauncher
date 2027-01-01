@@ -457,13 +457,14 @@ Pack read_skin_pack(const std::filesystem::path& path)
 
 Pack read_pack(const std::filesystem::path& path)
 {
-    // SkitLauncher fix (v2.1.7): the v2.0.0 release wraps the agent/content packs in the
+    // SkitLauncher fix (v2.1.7, seek fix v2.1.8): the v2.0.0 release wraps the agent/content packs in the
     // AIMVALZ1 skin container (or a raw Zstandard frame) instead of a bare AIMVALPK archive,
     // which the plain reader rejects with "invalid pack signature" (rig.pack failed to load).
     // Sniff the first bytes and route each format to its reader; AIMVALPK keeps the original
     // checksummed path below untouched.
     {
         auto probe = open_input(path);
+        (void)start_input(probe); // open_input leaves the cursor at EOF (ate); rewind before sniffing
         char magic[8]{};
         if (probe.read(magic, 8)) {
             if (std::memcmp(magic, "AIMVALZ1", 8) == 0) {
