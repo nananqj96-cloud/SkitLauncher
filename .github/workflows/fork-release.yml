@@ -73,6 +73,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "7-Zip extraction failed ($LASTEXITCODE)" }
 
       - name: Stage the original native engine files
+        id: stage-engine
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path "app\build\native-engine" | Out-Null
@@ -90,6 +91,19 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "copy-vc-runtime.mjs failed" }
             Copy-Item "app\build\vc-runtime\*.dll" "app\build\native-engine\" -Force
           }
+
+      - name: Annotate extracted tree (diagnostics)
+        if: failure() && steps.stage-engine.outcome == 'failure'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          JOB_ID: ${{ job.check_run_id }}
+        run: |
+          $tree = (Get-ChildItem -Recurse "$env:RUNNER_TEMP\engine\extracted" -ErrorAction SilentlyContinue | Select-Object -First 120 -ExpandProperty FullName) -join "`n"
+          $staged = (Get-ChildItem "app\build\native-engine" -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name) -join ", "
+          $msg = "Stage step failed. Staged so far: $staged`nExtracted tree (first 120):`n$tree"
+          $body = @{ title = "Engine staging diagnostics"; message = $msg.Substring(0, [Math]::Min(20000, $msg.Length)); annotation_level = "warning"; path = ".github/workflows/fork-release.yml"; start_line = 55; end_line = 55 } | ConvertTo-Json
+          $body | gh api -X POST "repos/$env:GITHUB_REPOSITORY/check-runs/$env:JOB_ID/annotations" --input -
 
       - name: Install app dependencies
         working-directory: app
