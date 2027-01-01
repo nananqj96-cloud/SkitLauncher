@@ -30,6 +30,15 @@
   !include "getProcessInfo.nsh"
   Var pid
   !macro customCheckAppRunning
+    ; SkitLauncher fix (v2.1.9): force-close the previous build BEFORE the running check.
+    ; The check macro loops its prompt (error sound each pass) while any openVaim.exe or
+    ; aimval-engine.exe from a still-open/tray instance exists, and the kills below it
+    ; never got a chance to run. Kill both images first, then let the check pass cleanly.
+    nsExec::Exec '"$SYSDIR\taskkill.exe" /F /T /IM "${APP_EXECUTABLE_FILENAME}"'
+    Pop $0
+    nsExec::Exec '"$SYSDIR\taskkill.exe" /F /IM aimval-engine.exe'
+    Pop $0
+    Sleep 1500
     !insertmacro IS_POWERSHELL_AVAILABLE
     !insertmacro _CHECK_APP_RUNNING
     nsExec::Exec '"$SYSDIR\taskkill.exe" /F /IM aimval-engine.exe'
