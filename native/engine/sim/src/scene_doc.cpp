@@ -7,6 +7,7 @@
 #include <array>
 #include <cstdlib>
 #include <initializer_list>
+#include <random>
 #include <set>
 #include <string>
 #include <utility>
@@ -834,6 +835,9 @@ Behavior parse_behavior(const json& value, std::string_view drill, const std::st
         shooter.extras = extras_of(object,
             {"kind", "difficulty", "cadence", "reaction", "aimErrorDeg", "maxRangeM", "engage",
                 "resumeDelay", "fireInterval", "rePeekReaction"});
+        if (const auto* cpuTeam = optional_member(object, "cpuTeam")) {
+            shooter.cpuTeam = require_bool(*cpuTeam, drill, path + ".cpuTeam");
+        }
         behavior.data = std::move(shooter);
         break;
     }
@@ -1526,6 +1530,45 @@ SceneDoc parse_scene_doc(const json& doc, std::string_view drill)
     parsed.extras = extras_of(object,
         {"schemaVersion", "meta", "environment", "blocks", "playerSpawn", "playerSpawns",
             "spawners", "actors", "rules"});
+    // SkitLauncher CPU Bots: the team calls a site (rules.cpuBots.routes) and the
+    // allied templates' path behaviour gets the called route's waypoints.
+    if (const auto* cpuBots = optional_member(parsed.rules.extras, "cpuBots");
+        cpuBots && cpuBots->is_object()) {
+        const auto routes = cpuBots->value("routes", json::object());
+        if (routes.is_object() && !routes.empty()) {
+            std::vector<std::string> sites;
+            for (auto it = routes.begin(); it != routes.end(); ++it) {
+                sites.push_back(it.key());
+            }
+            const std::string forced = cpuBots->value("site", std::string{});
+            std::string site = sites.front();
+            if (routes.contains(forced)) {
+                site = forced;
+            } else if (sites.size() > 1) {
+                std::random_device rd;
+                std::mt19937 rng(rd());
+                site = sites[std::uniform_int_distribution<std::size_t>(0, sites.size() - 1)(rng)];
+            }
+            const auto waypoints = parse_points(
+                routes.at(site), drill, "scene.doc.rules.cpuBots.routes." + site);
+            std::vector<std::string> allyTemplates;
+            for (const auto& spawner : parsed.spawners) {
+                if (spawner.id.starts_with("cpu-ally-")) {
+                    allyTemplates.push_back(spawner.actorTemplateId);
+                }
+            }
+            for (auto& actor : parsed.actors) {
+                if (std::ranges::find(allyTemplates, actor.id) == allyTemplates.end()) {
+                    continue;
+                }
+                for (auto& behavior : actor.behaviors) {
+                    if (auto* path = std::get_if<PathBehavior>(&behavior.data)) {
+                        path->waypoints = waypoints;
+                    }
+                }
+            }
+        }
+    }
     return parsed;
 }
 

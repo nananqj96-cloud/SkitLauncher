@@ -93,9 +93,62 @@ void update_shooter(Bot& bot, const ShooterBehavior& behavior, const Frame& fram
     const double movementError = bot.shooterWeapon.movementError;
     const double eye = s.eyeStand - (s.eyeStand - s.eyeCrouch) * bot.view.crouch;
     const Vec3 origin = position + Vec3{0, eye, 0};
-    const auto delta = frame.eye - origin;
-    const double distance = glm::length(delta);
-    const bool sees = distance <= behavior.maxRangeM && can_see(frame, origin, delta, distance);
+    // SkitLauncher CPU Bots: cpuTeam shooters (allies) only fight enemy bots;
+    // enemy bots fight the player first, then allied bots. Team is the
+    // spawner id prefix (cpu-ally-* / cpu-enemy-*), as in the web module.
+    const auto botSide = [](const Bot& other) {
+        if (other.view.spawnerId.starts_with("cpu-ally-")) {
+            return 1;
+        }
+        if (other.view.spawnerId.starts_with("cpu-enemy-")) {
+            return 2;
+        }
+        return 0;
+    };
+    const auto botEyeOf = [&](const Bot& other) {
+        const double e = (s.eyeStand - (s.eyeStand - s.eyeCrouch) * other.view.crouch)
+            * other.view.scale;
+        return other.view.position + other.view.offset + Vec3{0, e, 0};
+    };
+    const auto nearestFoe = [&](int side) -> const Bot* {
+        const Bot* best = nullptr;
+        double bestDistance = behavior.maxRangeM;
+        for (const auto& other : frame.actors) {
+            if (!other.view.alive || other.view.id == bot.view.id || botSide(other) != side) {
+                continue;
+            }
+            const auto foeDelta = botEyeOf(other) - origin;
+            const double d = glm::length(foeDelta);
+            if (d <= bestDistance && can_see(frame, origin, foeDelta, d)) {
+                best = &other;
+                bestDistance = d;
+            }
+        }
+        return best;
+    };
+    Vec3 aimPoint = frame.eye;
+    std::uint32_t shotTargetBot = 0;
+    if (behavior.cpuTeam) {
+        if (!s.cpuAlliesFire) {
+            return;
+        }
+        if (const auto* foe = nearestFoe(2)) {
+            aimPoint = botEyeOf(*foe);
+            shotTargetBot = foe->view.id;
+        }
+    }
+    auto delta = aimPoint - origin;
+    double distance = glm::length(delta);
+    bool sees = distance <= behavior.maxRangeM && can_see(frame, origin, delta, distance);
+    if (!behavior.cpuTeam && shotTargetBot == 0 && botSide(bot) == 2 && !sees) {
+        if (const auto* foe = nearestFoe(1)) {
+            aimPoint = botEyeOf(*foe);
+            shotTargetBot = foe->view.id;
+            delta = aimPoint - origin;
+            distance = glm::length(delta);
+            sees = can_see(frame, origin, delta, distance);
+        }
+    }
     if (sees) {
         if (bot.readyTick < 0 || frame.tick - bot.seenTick > s.sightGraceTicks) {
             const auto reaction = bot.peeked ? behavior.rePeekReaction.value_or(behavior.reaction)
@@ -171,7 +224,8 @@ void update_shooter(Bot& bot, const ShooterBehavior& behavior, const Frame& fram
     const double horizontal = std::cos(aimPitch);
     bot.pendingShot = DrillEnemyShot{bot.view.id, hits > 0, zone,
         hits * weapon_damage(weapon, zone, distance), distance, 0, origin,
-        {-std::sin(aimYaw) * horizontal, std::sin(aimPitch), -std::cos(aimYaw) * horizontal}};
+        {-std::sin(aimYaw) * horizontal, std::sin(aimPitch), -std::cos(aimYaw) * horizontal},
+        std::nullopt, 0, shotTargetBot};
     if (cadence && --bot.magazine <= 0) {
         bot.reloadTick = frame.tick + ticks(weapon.reloadSeconds);
     }

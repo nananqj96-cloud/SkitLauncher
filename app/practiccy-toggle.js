@@ -45,13 +45,16 @@
     alliesPill.style.background = on ? "#8f97a3" : "#ff5a5a";
     alliesPill.style.opacity = on ? "0.85" : "1";
   };
-  window.__aimCpuAlliesFire = true;
-  paintAllies(true);
+  let alliesOn = true;
+  try { alliesOn = localStorage.getItem("skit-cpu-allies-fire") !== "0"; } catch {}
+  window.__aimCpuAlliesFire = alliesOn;
+  paintAllies(alliesOn);
   alliesPill.title = "CPU Bots scenario: toggle whether your allied bots shoot (they still push)";
   alliesPill.addEventListener("click", () => {
     const on = window.__aimCpuAlliesFire === false; // currently off -> turn on
     window.__aimCpuAlliesFire = on;
     paintAllies(on);
+    try { localStorage.setItem("skit-cpu-allies-fire", on ? "1" : "0"); } catch {}
     try { window.__aimRefreshWorkerPreferences?.(); } catch {}
   });
   document.documentElement.appendChild(alliesPill);

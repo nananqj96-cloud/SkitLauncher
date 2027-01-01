@@ -1,8 +1,8 @@
 name: Build SkitLauncher installer
 
-# SkitLauncher fork build: both engines. The original native engine
-# (aimval-engine.exe) is taken from upstream's official v2.0.0 installer, since
-# this fork is pinned to the v2.0.0 content set. The big content roots
+# SkitLauncher fork build: both engines. The native engine (aimval-engine.exe)
+# is compiled from this repo's native/ sources (with the CPU Bots native
+# support) on the runner. The big content roots
 # (site/aim-maps, site/aim-viewmodel, native/assets-local) are not in git; the
 # content list is taken from the upstream v2.0.0 manifest and the installed
 # game downloads those files from the upstream release packs on first start.
@@ -52,75 +52,53 @@ jobs:
       - name: Content list and terrain files from the upstream manifest
         run: node scripts/ci-content.mjs --manifest ${{ runner.temp }}/content/openVaim-manifest.json
 
-      - name: Download the upstream installer (for its native engine)
-        shell: bash
+      - name: Install Ninja
+        shell: pwsh
+        run: |
+          Invoke-WebRequest "https://github.com/ninja-build/ninja/releases/download/v1.12.1/ninja-win.zip" -OutFile "$env:RUNNER_TEMP\ninja.zip"
+          Expand-Archive "$env:RUNNER_TEMP\ninja.zip" -DestinationPath "$env:RUNNER_TEMP\ninja" -Force
+          "$env:RUNNER_TEMP\ninja" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+
+      - name: Build the native engine from source
+        id: build-native
+        shell: pwsh
         env:
-          GH_TOKEN: ${{ github.token }}
+          VCPKG_ROOT: C:\vcpkg
         run: |
-          mkdir -p "$RUNNER_TEMP/engine"
-          gh release download v2.0.0 --repo unkwsr/open-aim \
-            --pattern openVaim-Setup.exe --dir "$RUNNER_TEMP/engine"
-          ls -la "$RUNNER_TEMP/engine"
+          $vcvars = Get-ChildItem "C:\Program Files\Microsoft Visual Studio\*\*\VC\Auxiliary\Build\vcvars64.bat" | Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+          if (-not $vcvars) { throw "vcvars64.bat not found" }
+          Write-Host "vcvars: $vcvars"
+          Write-Host "VCPKG_ROOT: $env:VCPKG_ROOT"
+          $lines = @('@echo off', "call `"$vcvars`"", "cd /d `"$env:GITHUB_WORKSPACE\native`"", 'cmake --preset release', 'if errorlevel 1 exit /b %ERRORLEVEL%', 'cmake --build --preset release --target aimval')
+          $lines | Set-Content build-native.bat
+          cmd /c build-native.bat 2>&1 | Tee-Object -FilePath build-native.log
+          $code = $LASTEXITCODE
+          if ($code -ne 0) { exit $code }
 
-      - name: Extract the upstream installer
+      - name: Stage the compiled native engine
         shell: pwsh
         run: |
-          $seven = "C:\Program Files\7-Zip\7z.exe"
-          if (-not (Test-Path $seven)) { $seven = (Get-Command 7z -ErrorAction SilentlyContinue).Source }
-          if (-not $seven) { throw "7-Zip not found on runner" }
-          Write-Host "Using 7-Zip at $seven"
-          & $seven x -y "$env:RUNNER_TEMP\engine\openVaim-Setup.exe" "-o$env:RUNNER_TEMP\engine\extracted" | Select-Object -Last 5
-          if ($LASTEXITCODE -ne 0) { throw "7-Zip extraction failed ($LASTEXITCODE)" }
-
-      - name: Stage the original native engine files
-        id: stage-engine
-        shell: pwsh
-        run: |
+          $client = "native\build\release\apps\client"
+          if (-not (Test-Path "$client\aimval-engine.exe")) { throw "aimval-engine.exe missing after build" }
           New-Item -ItemType Directory -Force -Path "app\build\native-engine" | Out-Null
-          # electron-builder's NSIS payload is an inner 7z archive ($PLUGINSDIR\app-64.7z)
-          $seven = "C:\Program Files\7-Zip\7z.exe"
-          if (-not (Test-Path $seven)) { $seven = (Get-Command 7z -ErrorAction SilentlyContinue).Source }
-          $payload = Get-ChildItem -Recurse "$env:RUNNER_TEMP\engine\extracted" -Filter *.7z -ErrorAction SilentlyContinue | Select-Object -First 1
-          if ($payload) {
-            Write-Host "Extracting inner payload $($payload.FullName)"
-            & $seven x -y $payload.FullName "-o$env:RUNNER_TEMP\engine\payload" | Select-Object -Last 3
-            if ($LASTEXITCODE -ne 0) { throw "inner payload extraction failed ($LASTEXITCODE)" }
-          }
-          $exe = Get-ChildItem -Recurse "$env:RUNNER_TEMP\engine" -Filter aimval-engine.exe -ErrorAction SilentlyContinue | Select-Object -First 1
-          if (-not $exe) {
-            Get-ChildItem -Recurse "$env:RUNNER_TEMP\engine\extracted" -Depth 3 -ErrorAction SilentlyContinue | Select-Object -First 80 -ExpandProperty FullName | Write-Host
-            throw "aimval-engine.exe not found in upstream installer"
-          }
-          Write-Host "Engine found at $($exe.FullName)"
-          Copy-Item "$($exe.DirectoryName)\*" "app\build\native-engine\" -Recurse -Force
+          Copy-Item "$client\aimval-engine.exe" "app\build\native-engine\" -Force
+          Get-ChildItem "$client\*.dll" -ErrorAction SilentlyContinue | Copy-Item -Destination "app\build\native-engine\" -Force
+          $vcpkgBin = "native\build\release\vcpkg_installed\x64-windows\bin"
+          if (Test-Path $vcpkgBin) { Get-ChildItem "$vcpkgBin\*.dll" | Copy-Item -Destination "app\build\native-engine\" -Force }
+          if (Test-Path "$client\data") { Copy-Item "$client\data" "app\build\native-engine\data" -Recurse -Force }
+          node scripts/copy-vc-runtime.mjs
+          if ($LASTEXITCODE -ne 0) { throw "copy-vc-runtime.mjs failed" }
+          Copy-Item "app\build\vc-runtime\*.dll" "app\build\native-engine\" -Force
           Get-ChildItem "app\build\native-engine" | Select-Object Name, Length | Format-Table -AutoSize | Out-String | Write-Host
-          if (-not (Test-Path "app\build\native-engine\vcruntime140.dll")) {
-            Write-Host "VC++ runtime DLLs missing from upstream engine folder, staging them from Visual Studio"
-            node scripts/copy-vc-runtime.mjs
-            if ($LASTEXITCODE -ne 0) { throw "copy-vc-runtime.mjs failed" }
-            Copy-Item "app\build\vc-runtime\*.dll" "app\build\native-engine\" -Force
-          }
 
-      - name: Publish diagnostics draft release
-        if: failure() && steps.stage-engine.outcome == 'failure'
+      - name: Publish build log diagnostics draft release
+        if: failure() && steps.build-native.outcome == 'failure'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $lines = @("run: $env:GITHUB_RUN_ID")
-          $lines += "== staged (app\build\native-engine) =="
-          $lines += Get-ChildItem "app\build\native-engine" -ErrorAction SilentlyContinue | ForEach-Object { "$($_.Name) $($_.Length)" }
-          $lines += "== exe search in extracted =="
-          $lines += Get-ChildItem -Recurse "$env:RUNNER_TEMP\engine\extracted" -Filter *.exe -ErrorAction SilentlyContinue | Select-Object -First 30 -ExpandProperty FullName
-          $lines += "== tree depth 2 =="
-          $lines += Get-ChildItem -Recurse "$env:RUNNER_TEMP\engine\extracted" -Depth 2 -ErrorAction SilentlyContinue | Select-Object -First 150 -ExpandProperty FullName
-          $lines += "== copy-vc-runtime probe =="
-          $lines += & node scripts/copy-vc-runtime.mjs 2>&1 | Select-Object -Last 5
-          $lines += "vc-runtime dir:"
-          $lines += Get-ChildItem "app\build\vc-runtime" -ErrorAction SilentlyContinue | ForEach-Object { $_.Name }
-          $body = ($lines -join "`n")
-          $body = $body.Substring(0, [Math]::Min(100000, $body.Length))
-          $body | Set-Content diag.txt -Encoding utf8
+          $tail = (Get-Content build-native.log -Tail 250 -ErrorAction SilentlyContinue) -join "`n"
+          $tail | Set-Content diag.txt -Encoding utf8
           gh release create "diag-$env:GITHUB_RUN_ID" --repo $env:GITHUB_REPOSITORY --draft --title "CI diagnostics $env:GITHUB_RUN_ID" --notes-file diag.txt
 
       - name: Install app dependencies
@@ -145,7 +123,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cat > release-notes.md <<'EOF'
-          SkitLauncher — modded fork of openVaim v2.0.0, with the original native engine (aimval-engine.exe) bundled in the installer.
+          SkitLauncher — modded fork of openVaim v2.0.0, with the original native engine (aimval-engine.exe) compiled from source and bundled in the installer. CPU Bots runs on the native engine: launch the scenario in a native round.
 
           Mods included:
           - **CPU Bots 5v5** scenario (Ascent, no time limit): a Valorant-style 5v5. Your 4 allied CPU bots call a random site (A or B) each match and push it with you against 5 defenders split 3 on A / 2 on B. Allies and enemies fight each other; your shots only hit defenders. The **ALLIES FIRE** pill (bottom right) turns your whole team's shooting off so you can kill the enemy team yourself — they still push.

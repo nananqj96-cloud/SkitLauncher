@@ -305,6 +305,9 @@ struct ShooterBehavior {
     std::optional<SceneRange> resumeDelay;
     std::optional<SceneRange> fireInterval;
     std::optional<SceneRange> rePeekReaction;
+    // SkitLauncher CPU Bots: a cpuTeam shooter fights enemy bots instead of the
+    // player (set from the "cpuTeam" field; kind stays "shooter" for the web sim).
+    bool cpuTeam = false;
     nlohmann::json extras = nlohmann::json::object();
 };
 

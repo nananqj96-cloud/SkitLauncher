@@ -608,6 +608,11 @@ struct DrillRound::State {
           gun(equip_weapon(*weapon)), baseWeapon(weapon), baseGun(gun), random(seed(options))
     {
         tuning = settings(rules, movementRules.document());
+        {
+            const auto cpuBots = drill.doc.rules.extras.value("cpuBots", json::object());
+            tuning.cpuAlliesFire = !(cpuBots.is_object()
+                && cpuBots.value("alliesFire", true) == false);
+        }
         const auto scene = drill.doc.rules;
         const auto lockAgentStr = scene.extras.value("lockAgent", std::string{});
         const bool noAgent = lockAgentStr == "none" || (scene.agent && *scene.agent == "none");
@@ -1776,6 +1781,21 @@ struct DrillRound::State {
                 continue;
             }
             ++bot.view.shotSerial;
+            if (shot.targetBot != 0) {
+                // SkitLauncher CPU Bots: bot-vs-bot shot; damage the target bot.
+                auto target = std::ranges::find_if(actors, [&](const Bot& b) {
+                    return b.view.id == shot.targetBot;
+                });
+                if (target != actors.end() && target->view.alive && shot.hit && shot.damage > 0) {
+                    target->view.health -= shot.damage;
+                    if (target->view.health <= 0) {
+                        target->view.alive = false;
+                        target->tagType = -1;
+                        target->killedTick = tick;
+                    }
+                }
+                continue;
+            }
             const auto& botWeapon = weapons.weapon(bot.actor->body.weapon.value_or("vandal"));
             
             // port: app/site/next/js/CnrSARj_.js (beautified 3163-3180, 12030-12311, openVaim 1.5.0)

@@ -299,6 +299,8 @@ struct Settings {
     double tagFarMeters;
     std::array<std::array<double, 4>, 3> tag;
     FlashRules flash;
+    // SkitLauncher CPU Bots: false turns allied bots' shooting off (they still push).
+    bool cpuAlliesFire = true;
 };
 
 struct RouteState {

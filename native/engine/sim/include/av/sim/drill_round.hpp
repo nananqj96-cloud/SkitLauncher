@@ -101,6 +101,8 @@ struct DrillEnemyShot {
     // Why a lethal shot missed: 1 the bot died or respawned while it was held,
     // 2 post-kill grace (openVaim 1.5.0 lethal-grace-v1 "traded").
     int traded = 0;
+    // SkitLauncher CPU Bots: bot target id for bot-vs-bot shots; 0 = the player.
+    std::uint32_t targetBot = 0;
 };
 
 struct DrillHit {
