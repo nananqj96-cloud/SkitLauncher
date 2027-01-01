@@ -14,6 +14,7 @@ on:
 
 permissions:
   contents: write
+  checks: write
 
 concurrency:
   group: fork-release-${{ github.ref }}
@@ -52,25 +53,41 @@ jobs:
         run: node scripts/ci-content.mjs --manifest ${{ runner.temp }}/content/openVaim-manifest.json
 
       - name: Stage the original native engine from the upstream installer
-        shell: bash
+        shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+          JOB_ID: ${{ job.check_run_id }}
         run: |
-          mkdir -p "$RUNNER_TEMP/engine" app/build/native-engine
-          gh release download v2.0.0 --repo unkwsr/open-aim \
-            --pattern openVaim-Setup.exe --dir "$RUNNER_TEMP/engine"
-          7z x -y "$RUNNER_TEMP/engine/openVaim-Setup.exe" -o"$RUNNER_TEMP/engine/extracted" >/dev/null
-          ENGINE_HOME="$(dirname "$(find "$RUNNER_TEMP/engine/extracted" -name aimval-engine.exe | head -1)")"
-          if [ -z "$ENGINE_HOME" ] || [ ! -f "$ENGINE_HOME/aimval-engine.exe" ]; then
-            echo "aimval-engine.exe not found in the upstream installer" >&2; find "$RUNNER_TEMP/engine/extracted" -maxdepth 4 | head -50 >&2; exit 1
-          fi
-          cp -r "$ENGINE_HOME/." app/build/native-engine/
-          ls -la app/build/native-engine | head -20
-          if [ ! -f app/build/native-engine/vcruntime140.dll ]; then
-            echo "VC++ runtime DLLs missing from upstream engine folder, staging them from Visual Studio"
-            node scripts/copy-vc-runtime.mjs
-            cp app/build/vc-runtime/*.dll app/build/native-engine/
-          fi
+          function Annotate($msg) {
+            try {
+              $body = @{ name = "engine-stage"; title = "Native engine staging failed"; summary = $msg.Substring(0, [Math]::Min(4000, $msg.Length)); annotation_level = "failure"; path = ".github/workflows/fork-release.yml"; start_line = 1; end_line = 1 } | ConvertTo-Json
+              $body | gh api -X POST "repos/$env:GITHUB_REPOSITORY/check-runs/$env:JOB_ID/annotations" --input - | Out-Null
+            } catch { Write-Host "annotate failed: $_" }
+          }
+          try {
+            New-Item -ItemType Directory -Force -Path "$env:RUNNER_TEMP\engine", "app\build\native-engine" | Out-Null
+            gh release download v2.0.0 --repo unkwsr/open-aim --pattern openVaim-Setup.exe --dir "$env:RUNNER_TEMP\engine"
+            if ($LASTEXITCODE -ne 0) { throw "gh release download of upstream installer failed ($LASTEXITCODE)" }
+            $seven = "C:\Program Files\7-Zip\7z.exe"
+            if (-not (Test-Path $seven)) { $seven = (Get-Command 7z -ErrorAction SilentlyContinue).Source }
+            if (-not $seven) { throw "7-Zip not found on runner" }
+            & $seven x -y "$env:RUNNER_TEMP\engine\openVaim-Setup.exe" "-o$env:RUNNER_TEMP\engine\extracted" | Select-Object -Last 5
+            $exe = Get-ChildItem -Recurse "$env:RUNNER_TEMP\engine\extracted" -Filter aimval-engine.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+            if (-not $exe) {
+              $listing = (Get-ChildItem -Recurse "$env:RUNNER_TEMP\engine\extracted" -Depth 3 -ErrorAction SilentlyContinue | Select-Object -First 80 -ExpandProperty FullName) -join "`n"
+              throw "aimval-engine.exe not found in upstream installer. Extracted tree:`n$listing"
+            }
+            Copy-Item "$($exe.DirectoryName)\*" "app\build\native-engine\" -Recurse -Force
+            Get-ChildItem "app\build\native-engine" | Select-Object Name, Length | Format-Table -AutoSize | Out-String | Write-Host
+            if (-not (Test-Path "app\build\native-engine\vcruntime140.dll")) {
+              Write-Host "VC++ runtime DLLs missing from upstream engine folder, staging them from Visual Studio"
+              node scripts/copy-vc-runtime.mjs
+              if ($LASTEXITCODE -ne 0) { throw "copy-vc-runtime.mjs failed" }
+              Copy-Item "app\build\vc-runtime\*.dll" "app\build\native-engine\" -Force
+            }
+          } catch {
+            Annotate "$_"
+            throw
 
       - name: Install app dependencies
         working-directory: app
