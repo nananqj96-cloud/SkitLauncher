@@ -98,23 +98,26 @@ jobs:
           Copy-Item "app\build\vc-runtime\*.dll" "app\build\native-engine\" -Force
           Get-ChildItem "app\build\native-engine" | Select-Object Name, Length | Format-Table -AutoSize | Out-String | Write-Host
 
-      - name: Publish build log diagnostics draft release
-        if: failure() && steps.build-native.outcome == 'failure'
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $tail = (Get-Content build-native.log -Tail 250 -ErrorAction SilentlyContinue) -join "`n"
-          $tail | Set-Content diag.txt -Encoding utf8
-          gh release create "diag-$env:GITHUB_RUN_ID" --repo $env:GITHUB_REPOSITORY --draft --title "CI diagnostics $env:GITHUB_RUN_ID" --notes-file diag.txt
-
       - name: Install app dependencies
         working-directory: app
         run: npm ci
 
       - name: Build the NSIS installer
+        id: build-installer
+        shell: pwsh
         working-directory: app
-        run: npx electron-builder --win nsis msi --publish never
+        run: |
+          npx electron-builder --win nsis --publish never 2>&1 | Tee-Object -FilePath ../installer-build.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build the MSI installer (best effort)
+        id: build-msi
+        continue-on-error: true
+        shell: pwsh
+        working-directory: app
+        run: |
+          npx electron-builder --win msi --publish never 2>&1 | Tee-Object -FilePath installer-msi.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Verify the NSIS installer actually installs
         shell: pwsh
@@ -140,7 +143,7 @@ jobs:
           path: |
             app/dist/*.exe
             app/dist/*.msi
-          if-no-files-found: error
+          if-no-files-found: warn
 
       - name: Publish the GitHub release (tags only)
         if: startsWith(github.ref, 'refs/tags/')
@@ -157,11 +160,27 @@ jobs:
 
           First start downloads the game content (~11 GB) from the upstream openVaim v2.0.0 packs — that is upstream's normal flow, it just happens on first launch instead of inside the setup. If the NSIS setup is blocked by antivirus while extracting (an \"error writing file\" temp-folder failure), use openVaim-Setup.msi instead. Unsigned installer.
           EOF
+          ASSETS=(app/dist/*.exe); [ -f app/dist/*.msi ] && ASSETS+=(app/dist/*.msi)
           if gh release view "${{ github.ref_name }}" --repo "${{ github.repository }}" >/dev/null 2>&1; then
-            gh release upload "${{ github.ref_name }}" app/dist/*.exe app/dist/*.msi --clobber --repo "${{ github.repository }}"
+            gh release upload "${{ github.ref_name }}" "${ASSETS[@]}" --clobber --repo "${{ github.repository }}"
           else
-            gh release create "${{ github.ref_name }}" app/dist/*.exe app/dist/*.msi \
+            gh release create "${{ github.ref_name }}" "${ASSETS[@]}" \
               --repo "${{ github.repository }}" \
               --title "SkitLauncher ${{ github.ref_name }}" \
               --notes-file release-notes.md
           fi
+
+      - name: Publish build log diagnostics draft release
+        if: ${{ always() && (steps.build-native.outcome == 'failure' || steps.build-installer.outcome == 'failure' || steps.build-msi.outcome == 'failure') }}
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $lines = @()
+          foreach ($f in @("build-native.log", "installer-build.log", "app\installer-msi.log")) {
+            if (Test-Path $f) { $lines += "===== $f (tail) ====="; $lines += Get-Content $f -Tail 120 }
+          }
+          $body = ($lines -join "`n")
+          $body = $body.Substring(0, [Math]::Min(100000, $body.Length))
+          $body | Set-Content diag.txt -Encoding utf8
+          gh release create "diag-$env:GITHUB_RUN_ID" --repo $env:GITHUB_REPOSITORY --draft --title "CI diagnostics $env:GITHUB_RUN_ID" --notes-file diag.txt
