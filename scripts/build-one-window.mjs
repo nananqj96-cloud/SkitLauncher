@@ -26,7 +26,10 @@ if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error("--version must look like 
 
 const node = (...args) => { const r = spawnSync(process.execPath, args, { stdio: "inherit", cwd: appDir }); if (r.status) throw new Error(`${args[0]} failed`); };
 node(path.join(here, "build-scenarios.mjs"));
-node(path.join(here, "content-list.mjs"));
+// SkitLauncher CI: app/content-list.json already came from the upstream manifest
+// (scripts/ci-content.mjs); the disk-walking content-list.mjs would overwrite it with
+// an empty list because the content roots are not in git. Set SKIT_SKIP_CONTENT_LIST=1.
+if (!process.env.SKIT_SKIP_CONTENT_LIST) node(path.join(here, "content-list.mjs"));
 node(path.join(here, "copy-vc-runtime.mjs"));
 
 const stage = path.join(out, "app"), resources = path.join(stage, "resources");

@@ -93,6 +93,16 @@ jobs:
           Expand-Archive "$env:RUNNER_TEMP\ninja.zip" -DestinationPath "$env:RUNNER_TEMP\ninja" -Force
           "$env:RUNNER_TEMP\ninja" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
 
+      - name: Install WebView2 SDK for the engine web host
+        shell: pwsh
+        run: |
+          $url = "https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.2739.15/microsoft.web.webview2.1.0.2739.15.nupkg"
+          Invoke-WebRequest $url -OutFile "$env:RUNNER_TEMP\webview2.nupkg"
+          New-Item -ItemType Directory -Force "native\.tools\webview2" | Out-Null
+          Expand-Archive "$env:RUNNER_TEMP\webview2.nupkg" -DestinationPath "native\.tools\webview2" -Force
+          if (-not (Test-Path "native\.tools\webview2\build\native\include\WebView2.h")) { throw "WebView2 SDK layout unexpected" }
+          Write-Host "WebView2 SDK installed"
+
       - name: Build the native engine from source
         id: build-native
         shell: pwsh
@@ -105,39 +115,48 @@ jobs:
           Write-Host "VCPKG_ROOT: $env:VCPKG_ROOT"
           $version = (Get-Content app\package.json -Raw | ConvertFrom-Json).version
           Write-Host "brand version: $version"
-          $lines = @('@echo off', "call `"$vcvars`"", "cd /d `"$env:GITHUB_WORKSPACE\native`"", "cmake --preset release -DAIMVAL_BRAND_VERSION=$version", 'if errorlevel 1 exit /b %ERRORLEVEL%', 'cmake --build --preset release --target aimval')
+          $lines = @('@echo off', "call `"$vcvars`"", "cd /d `"$env:GITHUB_WORKSPACE\native`"", "cmake --preset release -DAIMVAL_BRAND_VERSION=$version", 'if errorlevel 1 exit /b %ERRORLEVEL%', 'cmake --build --preset release --target aimval openvaim_launcher')
           $lines | Set-Content build-native.bat
           cmd /c build-native.bat 2>&1 | Tee-Object -FilePath build-native.log
           $code = $LASTEXITCODE
           if ($code -ne 0) { exit $code }
 
-      - name: Stage the compiled native engine
+      - name: Stage engine and launcher for one-window packaging
         shell: pwsh
         run: |
           $client = "native\build\release\apps\client"
           if (-not (Test-Path "$client\aimval-engine.exe")) { throw "aimval-engine.exe missing after build" }
-          New-Item -ItemType Directory -Force -Path "app\build\native-engine" | Out-Null
-          Copy-Item "$client\aimval-engine.exe" "app\build\native-engine\" -Force
-          Get-ChildItem "$client\*.dll" -ErrorAction SilentlyContinue | Copy-Item -Destination "app\build\native-engine\" -Force
+          $launcher = "native\build\release\apps\shell_launcher\openVaim.exe"
+          if (-not (Test-Path $launcher)) { throw "openVaim.exe launcher missing after build" }
+          $root = "$env:RUNNER_TEMP\native-push\build\release\apps"
+          $stageClient = "$root\client"
+          $stageShell = "$root\shell_launcher"
+          New-Item -ItemType Directory -Force $stageClient, $stageShell | Out-Null
+          Copy-Item "$client\aimval-engine.exe" "$stageClient\" -Force
+          Get-ChildItem "$client\*.dll" -ErrorAction SilentlyContinue | Copy-Item -Destination "$stageClient\" -Force
           $vcpkgBin = "native\build\release\vcpkg_installed\x64-windows\bin"
-          if (Test-Path $vcpkgBin) { Get-ChildItem "$vcpkgBin\*.dll" | Copy-Item -Destination "app\build\native-engine\" -Force }
-          if (Test-Path "$client\data") { Copy-Item "$client\data" "app\build\native-engine\data" -Recurse -Force }
-          node scripts/copy-vc-runtime.mjs
-          if ($LASTEXITCODE -ne 0) { throw "copy-vc-runtime.mjs failed" }
-          Copy-Item "app\build\vc-runtime\*.dll" "app\build\native-engine\" -Force
-          Get-ChildItem "app\build\native-engine" | Select-Object Name, Length | Format-Table -AutoSize | Out-String | Write-Host
+          if (Test-Path $vcpkgBin) { Get-ChildItem "$vcpkgBin\*.dll" | Copy-Item -Destination "$stageClient\" -Force }
+          if (Test-Path "$client\data") { Copy-Item "$client\data" "$stageClient\data" -Recurse -Force }
+          Copy-Item $launcher "$stageShell\openVaim.exe" -Force
+          Get-ChildItem $stageClient, $stageShell | Select-Object Name, Length | Format-Table -AutoSize | Out-String | Write-Host
 
       - name: Install app dependencies
         working-directory: app
         run: npm ci
 
-      - name: Build the NSIS installer
+      - name: Build the one-window setup (upstream v2.0.0 packaging)
         id: build-installer
         shell: pwsh
         working-directory: app
+        env:
+          AIMVAL_NATIVE_ROOT: ${{ runner.temp }}/native-push
+          SKIT_SKIP_CONTENT_LIST: "1"
         run: |
-          npx electron-builder --win nsis --publish never 2>&1 | Tee-Object -FilePath ../installer-build.log
+          node ../scripts/build-one-window.mjs --out dist-one-window 2>&1 | Tee-Object -FilePath ../installer-build.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item dist-one-window\setup\openVaim-Setup.exe dist\openVaim-Setup.exe -Force
+          Get-Item dist\openVaim-Setup.exe | Select-Object Name, Length | Format-Table -AutoSize | Out-String | Write-Host
 
       - name: Package portable ZIP fallback
         id: build-zip
@@ -145,7 +164,7 @@ jobs:
         working-directory: app
         run: |
           try {
-            Compress-Archive -Path dist\win-unpacked\* -DestinationPath dist\openVaim-portable.zip -CompressionLevel Optimal -ErrorAction Stop
+            Compress-Archive -Path dist-one-window\app\* -DestinationPath dist\openVaim-portable.zip -CompressionLevel Optimal -ErrorAction Stop
           } catch {
             $_ | Out-File zip.log -Append
             throw
@@ -161,7 +180,7 @@ jobs:
           Write-Host "Installer exit code: $($p.ExitCode)"
           if ($p.ExitCode -ne 0) { throw "installer exited with $($p.ExitCode)" }
           $installDir = "$env:LOCALAPPDATA\Programs\openVaim"
-          foreach ($f in @("openVaim.exe", "resources\app.asar", "resources\native\aimval-engine.exe", "resources\base")) {
+          foreach ($f in @("openVaim.exe", "resources\app\aim-core.js", "resources\app\package.json", "resources\native\aimval-engine.exe", "resources\native\node.exe", "resources\base")) {
             if (-not (Test-Path "$installDir\$f")) { throw "missing installed file: $f" }
           }
           Write-Host "Install verified at $installDir"
@@ -185,7 +204,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cat > release-notes.md <<'EOF'
-          SkitLauncher — modded fork of openVaim v2.0.0 (built on upstream's v2.0.0 release tree, branch openvaim-2.0-open), with the original native engine (aimval-engine.exe) compiled from source and bundled in the installer. CPU Bots runs on the native engine: launch the scenario in a native round.
+          SkitLauncher — modded fork of openVaim v2.0.0 (built on upstream's v2.0.0 release tree, branch openvaim-2.0-open), with the original native engine (aimval-engine.exe) compiled from source and bundled in the installer — one-window packaging like upstream v2.0.0 (menus and rounds in one program, without Electron). CPU Bots runs on the native engine: launch the scenario in a native round.
 
           Mods included:
           - **CPU Bots 5v5** scenario (Ascent, no time limit): a Valorant-style 5v5. Your 4 allied CPU bots call a random site (A or B) each match and push it with you against 5 defenders split 3 on A / 2 on B. Allies and enemies fight each other; your shots only hit defenders. The **ALLIES FIRE** pill (bottom right) turns your whole team's shooting off so you can kill the enemy team yourself — they still push.
