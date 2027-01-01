@@ -834,7 +834,7 @@ function safeJoin(root, urlPath, fallback = "index.html") {
 }
 const MISSING_FILE = path.join(OUT, "\0missing"); // isFile() is false for it, so the request gets a 404
 function diskPath(urlPath) {
-  const thumbnail = customSkinCatalog.thumbnail(urlPath);
+  const thumbnail = customSkinCatalog?.thumbnail(urlPath); // catalog is set async at startup; early page requests must not kill aim-core
   if (thumbnail) return thumbnail;
   return safeJoin(OUT, decode(urlPath)) || MISSING_FILE;
 }
