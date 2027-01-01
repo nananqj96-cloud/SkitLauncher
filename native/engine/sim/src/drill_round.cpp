@@ -612,6 +612,7 @@ struct DrillRound::State {
             const auto cpuBots = drill.doc.rules.extras.value("cpuBots", json::object());
             tuning.cpuAlliesFire = !(cpuBots.is_object()
                 && cpuBots.value("alliesFire", true) == false);
+            tuning.practiccy = drill.doc.rules.extras.value("practiccy", json(false)) == json(true);
         }
         const auto scene = drill.doc.rules;
         const auto lockAgentStr = scene.extras.value("lockAgent", std::string{});
@@ -3793,7 +3794,43 @@ struct DrillRound::State {
             fire.alternate = false;
         }
         const auto killsBefore = result.kills;
-        const auto shot = step_weapon(gun, *weapon, fire, player, eye, random);
+        auto shot = step_weapon(gun, *weapon, fire, player, eye, random);
+        // THE PRACTICCY (SkitLauncher mod): silent aim. Redirect every pellet to
+        // the nearest enemy head with a clear line from the eye; camera untouched.
+        if (shot && tuning.practiccy && !shot->buckyAlternate && !shot->knifeBurst) {
+            const Bot* best = nullptr;
+            Vec3 bestDir{};
+            double bestDistance = 85.0;
+            for (const auto& other : actors) {
+                if (!other.view.alive || other.view.spawnerId.starts_with("cpu-ally-")) {
+                    continue;
+                }
+                const double h = (tuning.eyeStand
+                    - (tuning.eyeStand - tuning.eyeCrouch) * other.view.crouch) * other.view.scale;
+                const auto head = other.view.position + other.view.offset + Vec3{0, h, 0};
+                const auto delta = head - shot->origin;
+                const double distance = glm::length(delta);
+                if (distance <= 0 || distance >= bestDistance) {
+                    continue;
+                }
+                const double limit = std::max(0.0, distance - tuning.minTargetDistance);
+                const auto walls = projectiles.crossings(shot->origin, delta / distance, limit);
+                const bool blocked = std::ranges::any_of(walls, [](const SurfaceCrossing& c) {
+                    return c.surface != ShotSurface::ignored && c.surface != ShotSurface::free;
+                });
+                if (!blocked) {
+                    best = &other;
+                    bestDir = delta / distance;
+                    bestDistance = distance;
+                }
+            }
+            if (best) {
+                for (std::size_t i = 0; i < shot->pelletCount; ++i) {
+                    shot->pellets[i].direction = bestDir;
+                }
+                shot->spreadDegrees = 0;
+            }
+        }
         std::span<const ShotTarget> targets;
         if ((tracking && input.fire) || shot) {
             targets = hitboxes.build(bodies, actors);

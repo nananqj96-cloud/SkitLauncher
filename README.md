@@ -244,8 +244,9 @@ Mods on top of upstream:
   Allies and enemies fight each other; your shots only hit defenders. The **ALLIES FIRE**
   pill (bottom right) turns your team's shooting off so you can kill the whole enemy
   team yourself — they still push.
-- **THE PRACTICCY** — built-in silent aim. Press **Right Shift** to toggle: shots snap to the
-  nearest visible enemy's head (never through walls). An on-pill appears in the corner while active.
+- **THE PRACTICCY** — built-in silent aim (web and native engines). Press **Right Shift**
+  to toggle: shots redirect to the nearest visible enemy's head (never through walls);
+  your camera never moves. An on-pill appears in the corner while active.
 
 The big content roots (`app/site/aim-maps`, `app/site/aim-viewmodel`) are not kept in git:
 the installed game downloads them from the upstream v2.0.0 release packs on first start,

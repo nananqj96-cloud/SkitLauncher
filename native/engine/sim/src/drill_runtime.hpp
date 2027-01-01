@@ -301,6 +301,9 @@ struct Settings {
     FlashRules flash;
     // SkitLauncher CPU Bots: false turns allied bots' shooting off (they still push).
     bool cpuAlliesFire = true;
+    // THE PRACTICCY (SkitLauncher mod): silent aim - player shots redirect to the
+    // nearest visible enemy head; the camera never moves. Set from scene rules.
+    bool practiccy = false;
 };
 
 struct RouteState {

@@ -412,11 +412,15 @@ export function createNativeGame(host, settings, callbacks, options, webFactory)
       }
       // drill-locks-v1: the agent picker stays shut while a drill with a locked agent is loaded.
       globalThis.__aimDrillLock = doc?.rules?.lockAgent ? { agent: doc.rules.lockAgent } : null;
-      // SkitLauncher CPU Bots: carry the ALLIES FIRE pill state into the native scene rules.
+      // SkitLauncher mods: carry pill states into the native scene rules (applied at load):
+      // THE PRACTICCY silent aim (rules.practiccy) and CPU Bots ally fire (rules.cpuBots.alliesFire).
       try {
-        if (doc?.rules && (doc.rules.cpuBots || (doc.spawners || []).some((s) => s.id?.startsWith("cpu-")))) {
-          const fire = window.__aimCpuAlliesFire !== false && localStorage.getItem("skit-cpu-allies-fire") !== "0";
-          doc.rules.cpuBots = { ...(doc.rules.cpuBots || {}), alliesFire: fire };
+        if (doc?.rules) {
+          doc.rules.practiccy = window.__aimPracticcyOn === true;
+          if (doc.rules.cpuBots || (doc.spawners || []).some((s) => s.id?.startsWith("cpu-"))) {
+            const fire = window.__aimCpuAlliesFire !== false && localStorage.getItem("skit-cpu-allies-fire") !== "0";
+            doc.rules.cpuBots = { ...(doc.rules.cpuBots || {}), alliesFire: fire };
+          }
         }
       } catch {}
       const r = await api.load(roundDoc(doc), brief, storageSnapshot());
