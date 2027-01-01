@@ -555,6 +555,8 @@ static LRESULT CALLBACK HookProc(int nCode, WPARAM wParam, LPARAM lParam) {
 }
 
 
+static void ReadChecks(); // defined in the GUI section below
+
 // ---------------------------------------------------------------------------
 // Source dump: zip the install tree (code + assets) to a chosen file.
 // Skips downloaded multi-GB content and compiled binaries; the zip's
@@ -579,7 +581,7 @@ static uint32_t Crc32Update(const unsigned char* data, size_t len, uint32_t crc)
 static std::string ToUtf8(const std::wstring& w) {
     if (w.empty()) return {};
     int need = WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), nullptr, 0, nullptr, nullptr);
-    std::string s(static_cast<size_t>(std::max(need, 0)), '\0');
+    std::string s(static_cast<size_t>(need > 0 ? need : 0), '\0');
     if (need > 0) WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), s.data(), need, nullptr, nullptr);
     return s;
 }
