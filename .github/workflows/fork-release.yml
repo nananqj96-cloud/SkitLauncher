@@ -93,6 +93,14 @@ jobs:
           Expand-Archive "$env:RUNNER_TEMP\ninja.zip" -DestinationPath "$env:RUNNER_TEMP\ninja" -Force
           "$env:RUNNER_TEMP\ninja" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
 
+      - name: Restore vcpkg installed cache
+        uses: actions/cache@v4
+        with:
+          path: native/build/release/vcpkg_installed
+          key: ${{ runner.os }}-vcpkg-x64-windows-static-md-${{ hashFiles('native/vcpkg.json') }}
+          restore-keys: |
+            ${{ runner.os }}-vcpkg-x64-windows-static-md-
+
       - name: Install WebView2 SDK for the engine web host
         shell: pwsh
         run: |
@@ -172,32 +180,33 @@ jobs:
           Get-Item dist\openVaim-portable.zip | Select-Object Name, Length | Format-Table -AutoSize | Out-String | Write-Host
 
       - name: Verify the NSIS installer actually installs and the game actually starts
+        id: verify-install
         shell: pwsh
         run: |
           $exe = (Get-ChildItem app\dist\*.exe | Select-Object -First 1).FullName
           Write-Host "Installing $exe silently..."
           $p = Start-Process $exe -ArgumentList '/S' -Wait -PassThru
           Write-Host "Installer exit code: $($p.ExitCode)"
-          if ($p.ExitCode -ne 0) { throw "installer exited with $($p.ExitCode)" }
+          if ($p.ExitCode -ne 0) { Write-Host "::error title=Verify gate::installer exited with $($p.ExitCode)"; throw "installer exited with $($p.ExitCode)" }
           $installDir = "$env:LOCALAPPDATA\Programs\openVaim"
           foreach ($f in @("openVaim.exe", "resources\app\aim-core.js", "resources\app\package.json", "resources\native\aimval-engine.exe", "resources\native\node.exe", "resources\base", "resources\native\data")) {
-            if (-not (Test-Path "$installDir\$f")) { throw "missing installed file: $f" }
+            if (-not (Test-Path "$installDir\$f")) { Write-Host "::error title=Verify gate::missing installed file: $f"; throw "missing installed file: $f" }
           }
           foreach ($f in @("vcruntime140.dll", "msvcp140.dll", "vcruntime140_1.dll", "msvcp140_1.dll", "msvcp140_2.dll")) {
-            if (-not (Test-Path "$installDir\resources\native\$f")) { throw "missing VC runtime DLL: $f" }
+            if (-not (Test-Path "$installDir\resources\native\$f")) { Write-Host "::error title=Verify gate::missing VC runtime DLL: $f"; throw "missing VC runtime DLL: $f" }
           }
           Write-Host "Install verified at $installDir"
           Get-ChildItem "$installDir\resources\native" | Select-Object Name, Length | Format-Table -AutoSize | Out-String | Write-Host
           # Every DLL the launcher/engine imports must be in the install or in System32 (no silent loader deaths).
           $dumpbin = Get-ChildItem "C:\Program Files\Microsoft Visual Studio" -Recurse -Filter dumpbin.exe -ErrorAction SilentlyContinue | Where-Object { $_.FullName -like "*Hostx64\x64*" } | Select-Object -First 1 -ExpandProperty FullName
-          if (-not $dumpbin) { throw "dumpbin not found for dependency check" }
+          if (-not $dumpbin) { Write-Host "::error title=Verify gate::dumpbin not found for dependency check"; throw "dumpbin not found for dependency check" }
           foreach ($exeName in @("openVaim.exe", "resources\native\aimval-engine.exe")) {
             $target = "$installDir\$exeName"
             $deps = & $dumpbin /dependents $target 2>$null | ForEach-Object { if ($_ -match '^\s+([A-Za-z0-9_.\-]+\.dll)\s*$') { $matches[1] } }
             Write-Host "$exeName imports: $($deps -join ', ')"
             foreach ($d in $deps) {
-              $found = (Test-Path "$installDir\$d") -or (Test-Path "$installDir\resources\native\$d") -or (Test-Path "$env:WINDIR\System32\$d")
-              if (-not $found) { throw "$exeName imports missing DLL: $d" }
+              $found = ($d -like 'api-ms-*') -or ($d -like 'ext-ms-*') -or (Test-Path "$installDir\$d") -or (Test-Path "$installDir\resources\native\$d") -or (Test-Path "$env:WINDIR\System32\$d")
+              if (-not $found) { Write-Host "::error title=Verify gate::$exeName imports missing DLL: $d"; throw "$exeName imports missing DLL: $d" }
             }
           }
           # WebView2 runtime must exist for the menu view (usually preinstalled; install evergreen if absent).
@@ -218,10 +227,12 @@ jobs:
             if (-not (Get-Process aimval-engine -ErrorAction SilentlyContinue)) { break }
             $wasAlive = $true
             if (-not $served) {
-              try {
-                $r = Invoke-WebRequest -UseBasicParsing -TimeoutSec 4 "http://127.0.0.1:8000/aim"
-                if ($r.StatusCode -eq 200) { $served = $true; Write-Host "menu page served (HTTP 200) after ~$($i * 2)s" }
-              } catch {}
+              foreach ($hostName in @("localhost", "127.0.0.1")) {
+                try {
+                  $r = Invoke-WebRequest -UseBasicParsing -TimeoutSec 4 "http://$hostName`:8000/aim"
+                  if ($r.StatusCode -eq 200) { $served = $true; Write-Host "menu page served via $hostName (HTTP 200) after ~$($i * 2)s"; break }
+                } catch {}
+              }
             }
           }
           $elapsed = [int]((Get-Date) - $launchStart).TotalSeconds
@@ -241,6 +252,9 @@ jobs:
             Get-Content "$installDir\resources\native\aim-core.log" -Tail 80 -ErrorAction SilentlyContinue | Add-Content installer-build.log
             "--- aimval.log tail ---" | Add-Content installer-build.log
             Get-Content "$installDir\resources\native\aimval.log" -Tail 80 -ErrorAction SilentlyContinue | Add-Content installer-build.log
+            $tailCore = (Get-Content "$installDir\resources\native\aim-core.log" -Tail 12 -ErrorAction SilentlyContinue) -join " | "
+            $tailEng = (Get-Content "$installDir\resources\native\aimval.log" -Tail 12 -ErrorAction SilentlyContinue) -join " | "
+            Write-Host "::error title=Launch test failed::served=$served wasAlive=$wasAlive elapsed=${elapsed}s aim-core: $tailCore aimval: $tailEng"
             Stop-LaunchedGame
             throw "offscreen launch test failed: served=$served wasAlive=$wasAlive elapsed=${elapsed}s"
           }
@@ -285,7 +299,8 @@ jobs:
           fi
 
       - name: Publish build log diagnostics draft release
-        if: ${{ always() && (steps.build-native.outcome == 'failure' || steps.build-installer.outcome == 'failure' || steps.build-zip.outcome == 'failure') }}
+        if: ${{ always() && (steps.build-native.outcome == 'failure' || steps.build-installer.outcome == 'failure' || steps.build-zip.outcome == 'failure' || steps.verify-install.outcome == 'failure') }}
+        continue-on-error: true
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
