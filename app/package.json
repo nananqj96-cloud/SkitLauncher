@@ -59,6 +59,15 @@
           "!aim-maps/**",
           "!aim-viewmodel/**"
         ]
+      },
+      {
+        "from": "build/native-engine",
+        "to": "native",
+        "filter": [
+          "aimval-engine.exe",
+          "*.dll",
+          "data/**/*"
+        ]
       }
     ],
     "win": {

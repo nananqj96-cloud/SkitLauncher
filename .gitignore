@@ -57,3 +57,7 @@ Desktop.ini
 # SkitLauncher fork: the ~2.9 GB of skin packs under CustomSkins/ are not part of the
 # installer (not in extraResources) — keep them out of this repo.
 /CustomSkins/
+
+# SkitLauncher fork: original native engine staged here by CI (extracted from the
+# upstream v2.0.0 installer) before packaging.
+/app/build/native-engine/

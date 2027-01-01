@@ -231,13 +231,17 @@ Fan project, not affiliated with or endorsed by Riot Games. VALORANT and its map
 
 ## SkitLauncher fork (this repository)
 
-A modded fork of [openVaim](https://github.com/unkwsr/open-aim) v2.0.0 (web engine build),
-published as unsigned NSIS installers on this repo's Releases page.
+A modded fork of [openVaim](https://github.com/unkwsr/open-aim) v2.0.0 with the original
+native engine bundled in the installer, published as unsigned NSIS installers on this
+repo's Releases page.
 
 Mods on top of upstream:
 
-- **CPU Bots 5v5** — a scenario on Ascent A Main where 4 allied CPU bots push the site with
-  you against 5 defender bots. Allies and enemies fight each other; your shots only hit defenders.
+- **CPU Bots 5v5** — a Valorant-style, no-time-limit 5v5 on Ascent. Your 4 allied CPU bots
+  call a random site (A or B) each match and push it with you against 5 defenders split
+  3 on A / 2 on B. Allies and enemies fight each other; your shots only hit defenders.
+  The **ALLIES FIRE** pill (bottom right) turns your team's shooting off so you can kill
+  the whole enemy team yourself — they still push.
 - **THE PRACTICCY** — built-in silent aim. Press **Right Shift** to toggle: shots snap to the
   nearest visible enemy's head (never through walls). An on-pill appears in the corner while active.
 

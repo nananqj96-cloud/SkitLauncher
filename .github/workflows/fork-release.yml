@@ -76,10 +76,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cat > release-notes.md <<'EOF'
-          SkitLauncher — modded fork of openVaim v2.0.0 (web engine build).
+          SkitLauncher — modded fork of openVaim v2.0.0, with the original native engine (aimval-engine.exe) bundled in the installer.
 
           Mods included:
-          - **CPU Bots 5v5** scenario (Ascent A Main): 4 allied CPU bots push with you against 5 defender bots. Allies and enemies fight each other; your shots only hit defenders.
+          - **CPU Bots 5v5** scenario (Ascent, no time limit): a Valorant-style 5v5. Your 4 allied CPU bots call a random site (A or B) each match and push it with you against 5 defenders split 3 on A / 2 on B. Allies and enemies fight each other; your shots only hit defenders. The **ALLIES FIRE** pill (bottom right) turns your whole team's shooting off so you can kill the enemy team yourself — they still push.
           - **THE PRACTICCY**: built-in silent aim. Press **Right Shift** to toggle — shots snap to the nearest visible enemy's head. No wall shots (targets behind cover are never chosen). The on-pill shows in the corner when active.
 
           First start downloads the game content (~11 GB) from the upstream openVaim v2.0.0 packs — that is upstream's normal flow, it just happens on first launch instead of inside the setup. Unsigned installer.

@@ -29,4 +29,30 @@
     paint(on);
     try { window.__aimRefreshWorkerPreferences?.(); } catch {}
   }, true);
+
+  // CPU Bots: turn allied bots' shooting on/off (they keep pushing either way).
+  const alliesPill = document.createElement("button");
+  alliesPill.id = "cpu-allies-fire-pill";
+  alliesPill.type = "button";
+  Object.assign(alliesPill.style, {
+    position: "fixed", right: "14px", bottom: "14px", zIndex: "2147483647",
+    padding: "6px 12px", borderRadius: "999px", border: "0", cursor: "pointer",
+    font: "700 12px/1.4 system-ui, sans-serif", letterSpacing: "0.08em",
+    color: "#0b0e14", background: "#8f97a3", opacity: "0.85",
+  });
+  const paintAllies = (on) => {
+    alliesPill.textContent = on ? "ALLIES FIRE: ON" : "ALLIES FIRE: OFF";
+    alliesPill.style.background = on ? "#8f97a3" : "#ff5a5a";
+    alliesPill.style.opacity = on ? "0.85" : "1";
+  };
+  window.__aimCpuAlliesFire = true;
+  paintAllies(true);
+  alliesPill.title = "CPU Bots scenario: toggle whether your allied bots shoot (they still push)";
+  alliesPill.addEventListener("click", () => {
+    const on = window.__aimCpuAlliesFire === false; // currently off -> turn on
+    window.__aimCpuAlliesFire = on;
+    paintAllies(on);
+    try { window.__aimRefreshWorkerPreferences?.(); } catch {}
+  });
+  document.documentElement.appendChild(alliesPill);
 })();

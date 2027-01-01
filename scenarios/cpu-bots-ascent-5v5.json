@@ -1,8 +1,8 @@
 {
  "item": {
   "createTime": "2026-12-01 12:00:00",
-  "description": "SkitLauncher mod: 4 allied CPU bots push A Main with you against 5 defender bots (allies and enemies fight each other; you only fight the defenders). Press Right Shift to toggle THE PRACTICCY silent aim.",
-  "docBytes": 3610,
+  "description": "SkitLauncher mod: Valorant-style 5v5 on Ascent with no time limit. Your 4 allied CPU bots call a random site (A or B) each match and push it with you against 5 defenders split 3 on A / 2 on B. Allies and enemies fight each other; your shots only hit defenders. Use the ALLIES FIRE pill (bottom right) to turn your team's shooting off and kill the whole enemy team yourself. Right Shift toggles THE PRACTICCY silent aim.",
+  "docBytes": 3450,
   "featured": false,
   "mapId": "ascent",
   "name": "CPU Bots 5v5 — Ascent A Main attack",
@@ -20,7 +20,7 @@
   "authorUid": "uncs",
   "blockCount": 2,
   "createTime": "2026-12-01 12:00:00",
-  "description": "SkitLauncher mod: 4 allied CPU bots push A Main with you against 5 defender bots (allies and enemies fight each other; you only fight the defenders). Press Right Shift to toggle THE PRACTICCY silent aim.",
+  "description": "SkitLauncher mod: Valorant-style 5v5 on Ascent with no time limit. Your 4 allied CPU bots call a random site (A or B) each match and push it with you against 5 defenders split 3 on A / 2 on B. Allies and enemies fight each other; your shots only hit defenders. Use the ALLIES FIRE pill (bottom right) to turn your team's shooting off and kill the whole enemy team yourself. Right Shift toggles THE PRACTICCY silent aim.",
   "doc": {
    "schemaVersion": 2,
    "meta": {
@@ -156,9 +156,9 @@
      "kind": "fixed",
      "actorTemplateId": "actor-1",
      "position": {
-      "x": -73.3,
-      "y": 5.000000186761221,
-      "z": -67.3
+      "x": -81.6,
+      "y": 1.0000002230916705,
+      "z": 21.5
      },
      "size": {
       "x": 0,
@@ -170,17 +170,17 @@
       0.2,
       0.5
      ],
-     "name": "A Site 3",
-     "faceTarget": true
+     "faceTarget": true,
+     "name": "B Site hold"
     },
     {
      "id": "cpu-enemy-5",
      "kind": "fixed",
      "actorTemplateId": "actor-1",
      "position": {
-      "x": -75.3,
-      "y": 5.00000010728836,
-      "z": -56
+      "x": -80.5,
+      "y": 3.0000001788139343,
+      "z": 4.6
      },
      "size": {
       "x": 0,
@@ -192,8 +192,8 @@
       0.2,
       0.5
      ],
-     "name": "A Site 6",
-     "faceTarget": true
+     "faceTarget": true,
+     "name": "B Main hold"
     },
     {
      "id": "cpu-ally-1",
@@ -344,50 +344,23 @@
         0.9
        ],
        "mode": "never"
-      },
-      {
-       "kind": "path",
-       "waypoints": [
-        {
-         "x": -38,
-         "y": 4,
-         "z": -48
-        },
-        {
-         "x": -47,
-         "y": 4,
-         "z": -55
-        },
-        {
-         "x": -56,
-         "y": 4,
-         "z": -62
-        },
-        {
-         "x": -64,
-         "y": 4.4,
-         "z": -68
-        }
-       ],
-       "loop": false,
-       "speed": 5.4,
-       "counterStrafe": true,
-       "pauses": []
       }
      ]
     }
    ],
    "rules": {
-    "duration": 120,
+    "duration": 86400,
     "scoring": "clicking",
     "weapon": "vandal",
     "playerMovable": true,
     "fireMode": "hold",
     "playerDeath": "endRound",
-    "cpuBots": {}
+    "cpuBots": {
+     "site": "auto"
+    }
    }
   },
-  "docBytes": 3610,
+  "docBytes": 3450,
   "name": "CPU Bots 5v5 — Ascent A Main attack",
   "playCount": 107733,
   "sceneHash": "02b6002f15c15fea",
