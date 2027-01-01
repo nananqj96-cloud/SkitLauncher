@@ -90,6 +90,10 @@
       "createStartMenuShortcut": true,
       "shortcutName": "openVaim",
       "deleteAppDataOnUninstall": false
+    },
+    "msi": {
+      "artifactName": "openVaim-Setup.msi",
+      "perMachine": false
     }
   },
   "devDependencies": {
