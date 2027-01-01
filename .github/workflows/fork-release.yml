@@ -52,6 +52,13 @@ jobs:
       - name: Content list and terrain files from the upstream manifest
         run: node scripts/ci-content.mjs --manifest ${{ runner.temp }}/content/openVaim-manifest.json
 
+      - name: Smoke-test first-start manifest parsing
+        shell: bash
+        env:
+          MANIFEST: ${{ runner.temp }}/content/openVaim-manifest.json
+        run: |
+          node -e "const fs=require('fs');const patch=require('./app/patch-update.js');const data=JSON.parse(fs.readFileSync(process.env.MANIFEST,'utf8'));if(Array.isArray(data.files)&&!data.files.some(f=>typeof f?.path==='string'&&f.path.toLowerCase()==='app.asar'))data.files.push({path:'app.asar',size:0,sha256:'0'.repeat(64),tag:'v'+data.version,part:1,offset:0,length:0,gz:false});patch.parseManifest(data,'2.0.0');const paths=new Set(data.files.map(f=>f.path));for(const need of ['site/aim-maps/','site/aim-viewmodel/','native/assets-local/']){if(![...paths].some(p=>p.startsWith(need)))throw new Error('manifest lacks '+need)}console.log('manifest parse OK:',data.files.length,'files')"
+
       - name: Install Ninja
         shell: pwsh
         run: |

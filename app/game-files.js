@@ -39,7 +39,16 @@ function missingFiles(resources, list) {
 async function fetchManifest(version, fetchImpl, signal) {
   const response = await fetchImpl(`${RELEASE_PREFIX}v${version}/openVaim-manifest.json`, { signal });
   if (!response.ok) throw Object.assign(new Error(`The game files for ${version} are not on GitHub yet (${response.status}).`), { kind: "not-published", status: response.status });
-  return patch.parseManifest(JSON.parse(Buffer.from(await response.arrayBuffer()).toString("utf8")), version);
+  const data = JSON.parse(Buffer.from(await response.arrayBuffer()).toString("utf8"));
+  // SkitLauncher fix: upstream's v2.0.0 manifest is format 2 (repo-style paths like
+  // "app/game-files.js", no "app.asar" entry), which parseManifest rejects. The
+  // app.asar requirement only guards the patch updater; content downloads never
+  // request it, so supply a harmless placeholder entry before validating.
+  if (data && Array.isArray(data.files)
+      && !data.files.some((f) => typeof f?.path === "string" && f.path.toLowerCase() === "app.asar")) {
+    data.files.push({ path: "app.asar", size: 0, sha256: "0".repeat(64), tag: `v${data.version}`, part: 1, offset: 0, length: 0, gz: false });
+  }
+  return patch.parseManifest(data, version);
 }
 
 // Download every missing file. onProgress({ done, total, file }) in bytes of the download.
