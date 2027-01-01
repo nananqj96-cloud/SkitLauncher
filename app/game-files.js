@@ -36,10 +36,14 @@ function missingFiles(resources, list) {
   return missing;
 }
 
+// SkitLauncher: our app version (from the release tag) moves independently; the downloadable
+// game content stays at upstream's published 2.0.0 packs. Displayed versions still use the
+// app version, only the manifest/download lookups go through CONTENT_VERSION.
+const CONTENT_VERSION = "2.0.0";
 async function fetchManifest(version, fetchImpl, signal) {
-  const response = await fetchImpl(`${RELEASE_PREFIX}v${version}/openVaim-manifest.json`, { signal });
-  if (!response.ok) throw Object.assign(new Error(`The game files for ${version} are not on GitHub yet (${response.status}).`), { kind: "not-published", status: response.status });
-  return patch.parseManifest(JSON.parse(Buffer.from(await response.arrayBuffer()).toString("utf8")), version);
+  const response = await fetchImpl(`${RELEASE_PREFIX}v${CONTENT_VERSION}/openVaim-manifest.json`, { signal });
+  if (!response.ok) throw Object.assign(new Error(`The game files for ${CONTENT_VERSION} are not on GitHub yet (${response.status}).`), { kind: "not-published", status: response.status });
+  return patch.parseManifest(JSON.parse(Buffer.from(await response.arrayBuffer()).toString("utf8")), CONTENT_VERSION);
 }
 
 // keep-content-v1 (22 Dec 2026): a full setup used to delete the ~14 GB of game files with the old version, and the

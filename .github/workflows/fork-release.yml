@@ -43,8 +43,10 @@ jobs:
 
       - name: Game files come from upstream packs, updates from this fork
         shell: bash
+        env:
+          REF_NAME: ${{ github.ref_name }}
         run: |
-          node -e "const fs=require('fs');const p='app/package.json';const d=JSON.parse(fs.readFileSync(p,'utf8'));d.openVaimContentRepository='unkwsr/open-aim';d.openVaimReleaseRepository='nananqj96-cloud/SkitLauncher';fs.writeFileSync(p,JSON.stringify(d,null,2)+'\n')"
+          node -e "const fs=require('fs');const p='app/package.json';const d=JSON.parse(fs.readFileSync(p,'utf8'));d.openVaimContentRepository='unkwsr/open-aim';d.openVaimReleaseRepository='nananqj96-cloud/SkitLauncher';const v=String(process.env.REF_NAME||'').replace(/^v(?=\d)/,'');if(/^\d+\.\d+\.\d+$/.test(v))d.version=v;fs.writeFileSync(p,JSON.stringify(d,null,2)+'\n');console.log('app version:',d.version)"
 
       - name: Build the scenario list (includes CPU Bots 5v5)
         run: node scripts/build-scenarios.mjs
