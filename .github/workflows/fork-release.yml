@@ -52,42 +52,44 @@ jobs:
       - name: Content list and terrain files from the upstream manifest
         run: node scripts/ci-content.mjs --manifest ${{ runner.temp }}/content/openVaim-manifest.json
 
-      - name: Stage the original native engine from the upstream installer
-        shell: pwsh
+      - name: Download the upstream installer (for its native engine)
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          JOB_ID: ${{ job.check_run_id }}
         run: |
-          function Annotate($msg) {
-            try {
-              $body = @{ name = "engine-stage"; title = "Native engine staging failed"; summary = $msg.Substring(0, [Math]::Min(4000, $msg.Length)); annotation_level = "failure"; path = ".github/workflows/fork-release.yml"; start_line = 1; end_line = 1 } | ConvertTo-Json
-              $body | gh api -X POST "repos/$env:GITHUB_REPOSITORY/check-runs/$env:JOB_ID/annotations" --input - | Out-Null
-            } catch { Write-Host "annotate failed: $_" }
+          mkdir -p "$RUNNER_TEMP/engine"
+          gh release download v2.0.0 --repo unkwsr/open-aim \
+            --pattern openVaim-Setup.exe --dir "$RUNNER_TEMP/engine"
+          ls -la "$RUNNER_TEMP/engine"
+
+      - name: Extract the upstream installer
+        shell: pwsh
+        run: |
+          $seven = "C:\Program Files\7-Zip\7z.exe"
+          if (-not (Test-Path $seven)) { $seven = (Get-Command 7z -ErrorAction SilentlyContinue).Source }
+          if (-not $seven) { throw "7-Zip not found on runner" }
+          Write-Host "Using 7-Zip at $seven"
+          & $seven x -y "$env:RUNNER_TEMP\engine\openVaim-Setup.exe" "-o$env:RUNNER_TEMP\engine\extracted" | Select-Object -Last 5
+          if ($LASTEXITCODE -ne 0) { throw "7-Zip extraction failed ($LASTEXITCODE)" }
+
+      - name: Stage the original native engine files
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "app\build\native-engine" | Out-Null
+          $exe = Get-ChildItem -Recurse "$env:RUNNER_TEMP\engine\extracted" -Filter aimval-engine.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $exe) {
+            Get-ChildItem -Recurse "$env:RUNNER_TEMP\engine\extracted" -Depth 3 -ErrorAction SilentlyContinue | Select-Object -First 80 -ExpandProperty FullName | Write-Host
+            throw "aimval-engine.exe not found in upstream installer"
           }
-          try {
-            New-Item -ItemType Directory -Force -Path "$env:RUNNER_TEMP\engine", "app\build\native-engine" | Out-Null
-            gh release download v2.0.0 --repo unkwsr/open-aim --pattern openVaim-Setup.exe --dir "$env:RUNNER_TEMP\engine"
-            if ($LASTEXITCODE -ne 0) { throw "gh release download of upstream installer failed ($LASTEXITCODE)" }
-            $seven = "C:\Program Files\7-Zip\7z.exe"
-            if (-not (Test-Path $seven)) { $seven = (Get-Command 7z -ErrorAction SilentlyContinue).Source }
-            if (-not $seven) { throw "7-Zip not found on runner" }
-            & $seven x -y "$env:RUNNER_TEMP\engine\openVaim-Setup.exe" "-o$env:RUNNER_TEMP\engine\extracted" | Select-Object -Last 5
-            $exe = Get-ChildItem -Recurse "$env:RUNNER_TEMP\engine\extracted" -Filter aimval-engine.exe -ErrorAction SilentlyContinue | Select-Object -First 1
-            if (-not $exe) {
-              $listing = (Get-ChildItem -Recurse "$env:RUNNER_TEMP\engine\extracted" -Depth 3 -ErrorAction SilentlyContinue | Select-Object -First 80 -ExpandProperty FullName) -join "`n"
-              throw "aimval-engine.exe not found in upstream installer. Extracted tree:`n$listing"
-            }
-            Copy-Item "$($exe.DirectoryName)\*" "app\build\native-engine\" -Recurse -Force
-            Get-ChildItem "app\build\native-engine" | Select-Object Name, Length | Format-Table -AutoSize | Out-String | Write-Host
-            if (-not (Test-Path "app\build\native-engine\vcruntime140.dll")) {
-              Write-Host "VC++ runtime DLLs missing from upstream engine folder, staging them from Visual Studio"
-              node scripts/copy-vc-runtime.mjs
-              if ($LASTEXITCODE -ne 0) { throw "copy-vc-runtime.mjs failed" }
-              Copy-Item "app\build\vc-runtime\*.dll" "app\build\native-engine\" -Force
-            }
-          } catch {
-            Annotate "$_"
-            throw
+          Write-Host "Engine found at $($exe.FullName)"
+          Copy-Item "$($exe.DirectoryName)\*" "app\build\native-engine\" -Recurse -Force
+          Get-ChildItem "app\build\native-engine" | Select-Object Name, Length | Format-Table -AutoSize | Out-String | Write-Host
+          if (-not (Test-Path "app\build\native-engine\vcruntime140.dll")) {
+            Write-Host "VC++ runtime DLLs missing from upstream engine folder, staging them from Visual Studio"
+            node scripts/copy-vc-runtime.mjs
+            if ($LASTEXITCODE -ne 0) { throw "copy-vc-runtime.mjs failed" }
+            Copy-Item "app\build\vc-runtime\*.dll" "app\build\native-engine\" -Force
+          }
 
       - name: Install app dependencies
         working-directory: app
