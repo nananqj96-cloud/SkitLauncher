@@ -1,0 +1,54 @@
+{
+  "description": "Conservative magic signatures used only as a fallback when no engine detector fired.",
+  "signatures": [
+    {
+      "name": "godot-pck",
+      "engine": "godot",
+      "magic_hex": "47445043",
+      "confidence": 0.95,
+      "recommend": ["godot"],
+      "notes": "Godot PCK package signature."
+    },
+    {
+      "name": "unityfs",
+      "engine": "unity-assets",
+      "magic_ascii": "UnityFS",
+      "confidence": 0.9,
+      "recommend": ["unity"],
+      "notes": "UnityFS asset bundle signature."
+    },
+    {
+      "name": "java-class",
+      "engine": "java",
+      "magic_hex": "CAFEBABE",
+      "confidence": 0.93,
+      "recommend": ["java"],
+      "notes": "Java class-file signature."
+    },
+    {
+      "name": "lua-bytecode",
+      "engine": "lua",
+      "magic_hex": "1B4C7561",
+      "confidence": 0.85,
+      "recommend": ["lua"],
+      "notes": "Lua bytecode signature; a decompiler backend is still required."
+    },
+    {
+      "name": "zip",
+      "engine": "generic-archive",
+      "magic_hex": "504B0304",
+      "confidence": 0.75,
+      "recommend": ["generic"],
+      "notes": "ZIP container signature."
+    },
+    {
+      "name": "pyinstaller",
+      "engine": "python-pyinstaller",
+      "magic_hex": "4D450C0B0A0B0E",
+      "location": "tail",
+      "confidence": 0.9,
+      "recommend": ["pyc"],
+      "notes": "PyInstaller CArchive cookie signature (normally near EOF)."
+    }
+  ]
+}
