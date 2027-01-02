@@ -37,6 +37,8 @@ constexpr int IDC_PRODUCT = 1003;
 constexpr int IDC_PATH = 1004;
 constexpr int IDC_BROWSE = 1005;
 constexpr int IDC_LOAD = 1006;
+constexpr int IDC_CONTINUE = 1007;
+constexpr int IDC_BACK = 1008;
 constexpr UINT WM_NX_MESSAGE = WM_APP + 1;
 constexpr UINT TIMER_ANIMATION = 1;
 
@@ -66,6 +68,10 @@ HWND g_product = nullptr;
 HWND g_path = nullptr;
 HWND g_browse = nullptr;
 HWND g_load = nullptr;
+HWND g_continue = nullptr;
+HWND g_back = nullptr;
+int g_stage = 0; // 0 = login, 1 = product selection, 2 = load
+int g_productIndex = 0;
 HFONT g_fontSmall = nullptr;
 HFONT g_font = nullptr;
 HFONT g_fontLarge = nullptr;
@@ -74,9 +80,12 @@ HBRUSH g_editBrush = nullptr;
 HBRUSH g_buttonBrush = nullptr;
 HBRUSH g_loadBrush = nullptr;
 std::atomic<bool> g_loading{false};
+// A successful load is latched. Otherwise a second click after the worker
+// finishes would inject the payload into the running engine a second time.
+std::atomic<bool> g_loadCompleted{false};
 std::atomic<int> g_progress{0};
 std::atomic<int> g_spinner{0};
-wchar_t g_statusText[256] = L"Ready. Choose OPENVAIM and press Load.";
+wchar_t g_statusText[256] = L"Enter any username and password to continue.";
 std::mutex g_statusMutex;
 
 // ---------------------------------------------------------------------------
@@ -375,7 +384,7 @@ bool inject_dll(DWORD pid, HANDLE process, HANDLE initialThread, const std::wstr
     if (initialThread && ok && shared && shared->status) {
         for (int i = 0; i < 20; ++i) {
             if (shared->status->pid == pid &&
-                std::strstr(shared->status->message, "Hooks installed")) break;
+                std::strstr(shared->status->message, "D3D hooks installed")) break;
             Sleep(50);
         }
     }
@@ -405,6 +414,12 @@ bool inject_into_process(DWORD pid, HANDLE initialThread, const SharedState& sha
         error = L"Could not open the game process: " + windows_error();
         return false;
     }
+    BOOL wow64 = FALSE;
+    if (!IsWow64Process(process, &wow64) || wow64) {
+        CloseHandle(process);
+        error = L"The target engine is not x64. SkitLoader and NxVaim.dll must match the game architecture.";
+        return false;
+    }
     const std::wstring dll = payload_path();
     const bool ok = inject_dll(pid, process, initialThread, dll, &shared, error);
     if (ok && initialThread) {
@@ -428,6 +443,7 @@ bool inject_into_process(DWORD pid, HANDLE initialThread, const SharedState& sha
 
 struct WorkerArgs {
     std::wstring requestedPath;
+    int product = 0; // 0 = OPENVAIM, 1 = AIMVAL ENGINE
 };
 
 DWORD WINAPI loader_worker(LPVOID parameter) {
@@ -469,6 +485,9 @@ DWORD WINAPI loader_worker(LPVOID parameter) {
     if (engine.empty()) engine = auto_find_engine();
     if (application.empty()) application = auto_find_app();
     if (application.empty() && !engine.empty()) application = find_app_near_engine(engine);
+    // AIMVAL ENGINE selects the direct native-engine path instead of launching
+    // the Electron host when an engine executable is available.
+    if (args->product == 1 && !engine.empty()) application.clear();
 
     if (!application.empty()) {
         post_ui(1, L"Launching openVaim; waiting for the Native engine...");
@@ -603,6 +622,15 @@ void draw_spinner(HDC dc, int cx, int cy) {
 // ---------------------------------------------------------------------------
 // Window procedure
 // ---------------------------------------------------------------------------
+void product_card_rects(int width, RECT& first, RECT& second) {
+    const int mainX = 244;
+    const int right = std::max(mainX + 300, width - 28);
+    const int gap = 14;
+    const int cardWidth = std::max(150, (right - mainX - gap) / 2);
+    first = RECT{mainX, 150, mainX + cardWidth, 260};
+    second = RECT{mainX + cardWidth + gap, 150, right, 260};
+}
+
 void layout_controls() {
     if (!g_window) return;
     RECT client{};
@@ -610,13 +638,54 @@ void layout_controls() {
     const int width = client.right - client.left;
     const int mainX = 244;
     const int right = std::max(mainX + 300, width - 28);
-    const int fieldWidth = std::max(220, (right - mainX - 18) / 2);
-    SetWindowPos(g_username, nullptr, mainX, 264, fieldWidth, 32, SWP_NOZORDER);
-    SetWindowPos(g_password, nullptr, mainX + fieldWidth + 18, 264, fieldWidth, 32, SWP_NOZORDER);
-    SetWindowPos(g_product, nullptr, mainX, 365, fieldWidth, 32, SWP_NOZORDER);
-    SetWindowPos(g_path, nullptr, mainX, 466, right - mainX - 122, 32, SWP_NOZORDER);
-    SetWindowPos(g_browse, nullptr, right - 106, 466, 106, 32, SWP_NOZORDER);
-    SetWindowPos(g_load, nullptr, mainX, 548, std::min(330, right - mainX), 48, SWP_NOZORDER);
+    const int contentWidth = std::max(220, right - mainX);
+    SetWindowPos(g_username, nullptr, mainX, 250, contentWidth, 36, SWP_NOZORDER);
+    SetWindowPos(g_password, nullptr, mainX, 340, contentWidth, 36, SWP_NOZORDER);
+    SetWindowPos(g_product, nullptr, mainX, 330, contentWidth, 36, SWP_NOZORDER);
+    SetWindowPos(g_path, nullptr, mainX, 270, std::max(180, contentWidth - 122), 36, SWP_NOZORDER);
+    SetWindowPos(g_browse, nullptr, right - 106, 270, 106, 36, SWP_NOZORDER);
+    SetWindowPos(g_continue, nullptr, mainX, 430, 260, 48, SWP_NOZORDER);
+    const int navigationY = g_stage == 2 ? 370 : 430;
+    SetWindowPos(g_back, nullptr, right - 120, navigationY, 120, 36, SWP_NOZORDER);
+    SetWindowPos(g_load, nullptr, mainX, 370, std::min(330, contentWidth), 48, SWP_NOZORDER);
+}
+
+void show_control(HWND control, bool visible) {
+    if (control) ShowWindow(control, visible ? SW_SHOW : SW_HIDE);
+}
+
+void set_stage(int stage) {
+    g_stage = std::clamp(stage, 0, 2);
+    if (g_product) {
+        const int selected = static_cast<int>(SendMessageW(g_product, CB_GETCURSEL, 0, 0));
+        if (selected >= 0) g_productIndex = selected;
+    }
+    const bool login = g_stage == 0;
+    const bool product = g_stage == 1;
+    const bool load = g_stage == 2;
+    show_control(g_username, login);
+    show_control(g_password, login);
+    show_control(g_product, product);
+    show_control(g_path, load);
+    show_control(g_browse, load);
+    show_control(g_load, load);
+    show_control(g_continue, !load);
+    show_control(g_back, !login);
+    if (g_continue) SetWindowTextW(g_continue, login ? L"CONTINUE  >" : L"SELECT  >");
+    if (load && !g_loading.load() && !g_loadCompleted.load()) {
+        std::lock_guard<std::mutex> lock(g_statusMutex);
+        wcscpy_s(g_statusText, L"Ready. Select Load to start.");
+    }
+    if (g_loadCompleted.load()) {
+        EnableWindow(g_load, FALSE);
+        EnableWindow(g_browse, FALSE);
+        EnableWindow(g_back, FALSE);
+        if (g_load) SetWindowTextW(g_load, L"LOADED");
+    } else if (g_load) {
+        SetWindowTextW(g_load, L"LOAD  >");
+    }
+    layout_controls();
+    if (g_window) InvalidateRect(g_window, nullptr, TRUE);
 }
 
 HWND make_control(const wchar_t* className, const wchar_t* text, DWORD style, int id, HFONT font) {
@@ -641,7 +710,9 @@ void create_controls() {
     g_path = make_control(L"EDIT", initialPath.c_str(), WS_TABSTOP | ES_AUTOHSCROLL, IDC_PATH, g_fontSmall);
     g_browse = make_control(L"BUTTON", L"Browse...", WS_TABSTOP | BS_PUSHBUTTON, IDC_BROWSE, g_fontSmall);
     g_load = make_control(L"BUTTON", L"LOAD  >", WS_TABSTOP | BS_PUSHBUTTON | BS_DEFPUSHBUTTON, IDC_LOAD, g_fontLarge);
-    layout_controls();
+    g_continue = make_control(L"BUTTON", L"CONTINUE  >", WS_TABSTOP | BS_PUSHBUTTON | BS_DEFPUSHBUTTON, IDC_CONTINUE, g_fontLarge);
+    g_back = make_control(L"BUTTON", L"BACK", WS_TABSTOP | BS_PUSHBUTTON, IDC_BACK, g_fontSmall);
+    set_stage(0);
 }
 
 void browse_for_game() {
@@ -659,6 +730,7 @@ void browse_for_game() {
 }
 
 void start_load() {
+    if (g_stage != 2 || g_loadCompleted.load() || g_loading.load()) return;
     if (g_loading.exchange(true)) return;
     g_progress.store(8);
     {
@@ -667,13 +739,15 @@ void start_load() {
     }
     EnableWindow(g_load, FALSE);
     EnableWindow(g_browse, FALSE);
-    auto* args = new WorkerArgs{window_text(g_path)};
+    EnableWindow(g_back, FALSE);
+    auto* args = new WorkerArgs{window_text(g_path), g_productIndex};
     HANDLE thread = CreateThread(nullptr, 0, loader_worker, args, 0, nullptr);
     if (!thread) {
         delete args;
         g_loading = false;
         EnableWindow(g_load, TRUE);
         EnableWindow(g_browse, TRUE);
+        EnableWindow(g_back, TRUE);
         post_ui(3, L"Could not start the loader worker.");
         return;
     }
@@ -700,9 +774,36 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wParam, LPARAM lP
         return 0;
     }
     case WM_COMMAND:
-        if (HIWORD(wParam) == BN_CLICKED) {
-            if (LOWORD(wParam) == IDC_LOAD) start_load();
-            if (LOWORD(wParam) == IDC_BROWSE) browse_for_game();
+        switch (LOWORD(wParam)) {
+        case IDC_CONTINUE:
+            if (HIWORD(wParam) == BN_CLICKED && !g_loading.load()) {
+                if (g_stage == 0) {
+                    set_stage(1);
+                } else if (g_stage == 1) {
+                    const int selected = static_cast<int>(SendMessageW(g_product, CB_GETCURSEL, 0, 0));
+                    if (selected >= 0) g_productIndex = selected;
+                    set_stage(2);
+                }
+            }
+            break;
+        case IDC_BACK:
+            if (HIWORD(wParam) == BN_CLICKED && !g_loading.load() && g_stage > 0) set_stage(g_stage - 1);
+            break;
+        case IDC_LOAD:
+            if (HIWORD(wParam) == BN_CLICKED) start_load();
+            break;
+        case IDC_BROWSE:
+            if (HIWORD(wParam) == BN_CLICKED) browse_for_game();
+            break;
+        case IDC_PRODUCT:
+            if (HIWORD(wParam) == CBN_SELCHANGE) {
+                const int selected = static_cast<int>(SendMessageW(g_product, CB_GETCURSEL, 0, 0));
+                if (selected >= 0) g_productIndex = selected;
+                InvalidateRect(window, nullptr, TRUE);
+            }
+            break;
+        default:
+            break;
         }
         return 0;
     case WM_NX_MESSAGE: {
@@ -716,8 +817,19 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wParam, LPARAM lP
         if (uiMessage->kind == 3) g_progress = 0;
         if (uiMessage->kind != 1) {
             g_loading = false;
-            EnableWindow(g_load, TRUE);
-            EnableWindow(g_browse, TRUE);
+            if (uiMessage->kind == 2) {
+                g_loadCompleted = true;
+                EnableWindow(g_load, FALSE);
+                EnableWindow(g_browse, FALSE);
+                EnableWindow(g_back, FALSE);
+                if (g_load) SetWindowTextW(g_load, L"LOADED");
+            } else {
+                // A failed attempt may be retried; a successful one is latched.
+                g_loadCompleted = false;
+                EnableWindow(g_load, TRUE);
+                EnableWindow(g_browse, TRUE);
+                EnableWindow(g_back, TRUE);
+            }
         } else if (g_progress.load() < 35) {
             g_progress = 35;
         }
@@ -755,14 +867,20 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wParam, LPARAM lP
         return reinterpret_cast<LRESULT>(g_buttonBrush);
     }
     case WM_LBUTTONDOWN: {
-        const int x = GET_X_LPARAM(lParam), y = GET_Y_LPARAM(lParam);
-        // Product cards are clickable as well as the combo box.
-        if (y >= 112 && y <= 218 && x >= 244 && x <= 580) {
-            SendMessageW(g_product, CB_SETCURSEL, 0, 0);
-            InvalidateRect(window, nullptr, TRUE);
-        } else if (y >= 112 && y <= 218 && x > 594 && x <= 930) {
-            SendMessageW(g_product, CB_SETCURSEL, 1, 0);
-            InvalidateRect(window, nullptr, TRUE);
+        if (g_stage == 1 && !g_loading.load()) {
+            const POINT click{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+            RECT client{};
+            GetClientRect(window, &client);
+            RECT first{}, second{};
+            product_card_rects(client.right - client.left, first, second);
+            int selected = -1;
+            if (PtInRect(&first, click)) selected = 0;
+            else if (PtInRect(&second, click)) selected = 1;
+            if (selected >= 0) {
+                SendMessageW(g_product, CB_SETCURSEL, selected, 0);
+                g_productIndex = selected;
+                InvalidateRect(window, nullptr, TRUE);
+            }
         }
         return 0;
     }
@@ -771,8 +889,8 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wParam, LPARAM lP
         HDC dc = BeginPaint(window, &paint);
         RECT client{};
         GetClientRect(window, &client);
-        const int width = client.right;
-        const int height = client.bottom;
+        const int width = client.right - client.left;
+        const int height = client.bottom - client.top;
         fill_rect(dc, client, rgb(12, 9, 18));
         RECT sidebar{0, 0, 210, height};
         gradient_rect(dc, sidebar, rgb(20, 13, 32), rgb(13, 10, 22));
@@ -793,48 +911,65 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wParam, LPARAM lP
         draw_text(dc, 26, height - 74, L"OFFLINE  /  v2.0.0", g_fontSmall, rgb(118, 203, 151));
         draw_text(dc, 26, height - 48, L"No account required", g_fontSmall, rgb(112, 99, 135));
 
-        draw_text(dc, 244, 30, L"OPENVAIM", g_fontTitle, rgb(242, 231, 255));
-        draw_text(dc, 246, 72, L"Native engine loader  /  direct injection", g_font, rgb(158, 137, 190));
+        const wchar_t* titles[] = {L"LOGIN", L"SELECT PRODUCT", L"LOAD"};
+        const wchar_t* subtitles[] = {
+            L"Step 1: enter any username and password",
+            L"Step 2: choose the product to load",
+            L"Step 3: choose the game and press Load"
+        };
+        const wchar_t* steps[] = {L"STEP 1 / 3", L"STEP 2 / 3", L"STEP 3 / 3"};
+        draw_text(dc, 244, 30, titles[g_stage], g_fontTitle, rgb(242, 231, 255));
+        draw_text(dc, 246, 72, subtitles[g_stage], g_font, rgb(158, 137, 190));
         rounded_rect(dc, RECT{width - 154, 30, width - 28, 60}, rgb(27, 40, 44), rgb(70, 42, 99), 18);
-        draw_text(dc, width - 138, 40, L"READY", g_fontSmall, rgb(90, 220, 150));
+        draw_text(dc, width - 138, 40, steps[g_stage], g_fontSmall, rgb(90, 220, 150));
 
-        // Product cards.
-        const RECT card1{244, 112, 580, 218};
-        const RECT card2{594, 112, 930, 218};
-        rounded_rect(dc, card1, rgb(40, 23, 60), rgb(143, 70, 205), 12);
-        rounded_rect(dc, card2, rgb(25, 18, 38), rgb(60, 38, 88), 12);
-        draw_text(dc, 264, 132, L"OPENVAIM", g_fontLarge, rgb(231, 201, 255));
-        draw_text(dc, 264, 166, L"Native D3D11 engine", g_font, rgb(166, 143, 194));
-        draw_text(dc, 264, 190, L"ESP  +  silent aim", g_fontSmall, rgb(190, 154, 229));
-        draw_text(dc, 614, 132, L"AIMVAL ENGINE", g_fontLarge, rgb(211, 187, 239));
-        draw_text(dc, 614, 166, L"Direct engine attach", g_font, rgb(151, 132, 177));
-        draw_text(dc, 614, 190, L"Automatic process detection", g_fontSmall, rgb(145, 125, 170));
+        if (g_stage == 0) {
+            rounded_rect(dc, RECT{244, 145, width - 28, 405}, rgb(20, 15, 30), rgb(48, 32, 68), 12);
+            draw_text(dc, 264, 165, L"WELCOME", g_fontLarge, rgb(231, 201, 255));
+            draw_text(dc, 264, 198, L"No account is required. Any text is accepted.", g_fontSmall, rgb(166, 143, 194));
+            draw_text(dc, 244, 220, L"Username", g_font, rgb(197, 178, 219));
+            draw_text(dc, 244, 310, L"Password", g_font, rgb(197, 178, 219));
+            draw_text(dc, 244, 510, L"Login comes first. Continue to product selection.", g_fontSmall, rgb(151, 137, 174));
+        } else if (g_stage == 1) {
+            RECT card1{}, card2{};
+            product_card_rects(width, card1, card2);
+            const bool firstSelected = g_productIndex == 0;
+            rounded_rect(dc, card1, firstSelected ? rgb(40, 23, 60) : rgb(25, 18, 38),
+                firstSelected ? rgb(143, 70, 205) : rgb(60, 38, 88), 12);
+            rounded_rect(dc, card2, !firstSelected ? rgb(40, 23, 60) : rgb(25, 18, 38),
+                !firstSelected ? rgb(143, 70, 205) : rgb(60, 38, 88), 12);
+            draw_text(dc, card1.left + 20, card1.top + 20, L"OPENVAIM", g_fontLarge, rgb(231, 201, 255));
+            draw_text(dc, card1.left + 20, card1.top + 54, L"Native D3D11 engine", g_font, rgb(166, 143, 194));
+            draw_text(dc, card1.left + 20, card1.top + 78, L"ESP  +  silent aim", g_fontSmall, rgb(190, 154, 229));
+            draw_text(dc, card2.left + 20, card2.top + 20, L"AIMVAL ENGINE", g_fontLarge, rgb(211, 187, 239));
+            draw_text(dc, card2.left + 20, card2.top + 54, L"Direct engine attach", g_font, rgb(151, 132, 177));
+            draw_text(dc, card2.left + 20, card2.top + 78, L"Automatic process detection", g_fontSmall, rgb(145, 125, 170));
+            draw_text(dc, 244, 292, L"Product", g_font, rgb(197, 178, 219));
+            draw_text(dc, 244, 510, L"Select a product, then continue to Load.", g_fontSmall, rgb(151, 137, 174));
+        } else {
+            const wchar_t* productName = g_productIndex == 1 ? L"AIMVAL ENGINE" : L"OPENVAIM";
+            draw_text(dc, 244, 150, L"Selected product", g_fontSmall, rgb(151, 137, 174));
+            draw_text(dc, 244, 178, productName, g_fontLarge, rgb(231, 201, 255));
+            draw_text(dc, 244, 240, L"Game executable  (auto-detect or browse)", g_fontSmall, rgb(197, 178, 219));
+            draw_text(dc, 244, 440, L"Load starts the launch/attach/injection flow.", g_fontSmall, rgb(151, 137, 174));
 
-        // Form labels.
-        draw_text(dc, 244, 238, L"Username", g_font, rgb(197, 178, 219));
-        draw_text(dc, 244 + (std::max(220, (width - 28 - 244 - 18) / 2) + 18), 238, L"Password", g_font, rgb(197, 178, 219));
-        draw_text(dc, 244, 339, L"Product", g_font, rgb(197, 178, 219));
-        draw_text(dc, 244, 440, L"Game executable  (auto-detect or browse)", g_fontSmall, rgb(197, 178, 219));
-
-        // Load/status panel.
-        RECT statusPanel{244, 616, width - 28, height - 18};
-        if (statusPanel.bottom > statusPanel.top) {
-            rounded_rect(dc, statusPanel, rgb(20, 15, 30), rgb(48, 32, 68), 9);
-            if (g_loading) draw_spinner(dc, statusPanel.left + 20, (statusPanel.top + statusPanel.bottom) / 2);
-            RECT textRect{statusPanel.left + (g_loading ? 42 : 16), statusPanel.top + 4,
-                statusPanel.right - 12, statusPanel.bottom - 4};
-            {
+            RECT progress{244, 460, width - 28, 470};
+            rounded_rect(dc, progress, rgb(30, 23, 43), rgb(45, 29, 62), 5);
+            const int progressWidth = static_cast<int>((progress.right - progress.left) * g_progress.load() / 100.0);
+            if (progressWidth > 4) {
+                RECT fill{progress.left + 2, progress.top + 2, progress.left + progressWidth, progress.bottom - 2};
+                gradient_rect(dc, fill, rgb(102, 40, 177), rgb(190, 100, 245));
+            }
+            RECT statusPanel{244, 490, width - 28, height - 18};
+            if (statusPanel.bottom > statusPanel.top) {
+                rounded_rect(dc, statusPanel, rgb(20, 15, 30), rgb(48, 32, 68), 9);
+                if (g_loading) draw_spinner(dc, statusPanel.left + 20, (statusPanel.top + statusPanel.bottom) / 2);
+                RECT textRect{statusPanel.left + (g_loading ? 42 : 16), statusPanel.top + 4,
+                    statusPanel.right - 12, statusPanel.bottom - 4};
                 std::lock_guard<std::mutex> lock(g_statusMutex);
                 draw_text_rect(dc, textRect, g_statusText, g_fontSmall,
                     g_loading ? rgb(195, 165, 230) : rgb(157, 211, 174), DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS);
             }
-        }
-        RECT progress{244, 594, width - 28, 604};
-        rounded_rect(dc, progress, rgb(30, 23, 43), rgb(45, 29, 62), 5);
-        const int progressWidth = static_cast<int>((progress.right - progress.left) * g_progress.load() / 100.0);
-        if (progressWidth > 4) {
-            RECT fill{progress.left + 2, progress.top + 2, progress.left + progressWidth, progress.bottom - 2};
-            gradient_rect(dc, fill, rgb(102, 40, 177), rgb(190, 100, 245));
         }
         EndPaint(window, &paint);
         return 0;

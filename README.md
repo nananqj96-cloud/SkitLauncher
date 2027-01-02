@@ -5,14 +5,23 @@ single-player **openVaim** native engine (`aimval-engine.exe`).
 
 ## Run
 
-Keep these two files together:
+Keep these two files together in the extracted package folder:
 
-- `dist/SkitLoader.exe`
-- `dist/NxVaim.dll`
+- `SkitLoader.exe`
+- `NxVaim.dll`
 
-Install openVaim v2.0.0 and select **Video → 3D engine → Native**. Start
-`SkitLoader.exe`, choose **OPENVAIM**, and press **Load**. Username and password
-fields intentionally accept any text; they are not transmitted or saved.
+The rebuild script writes the same files to `dist/`. Install openVaim v2.0.0
+and select **Video → 3D engine → Native**. Start
+`SkitLoader.exe` and follow the three screens in order:
+
+1. **Login:** enter any username and password and choose **Continue**.
+2. **Select Product:** choose **OPENVAIM** or **AIMVAL ENGINE**, then choose **Select**.
+3. **Load:** confirm or browse for the game executable and press **Load**.
+
+Username and password fields intentionally accept any text; they are not
+transmitted or saved. A successful Load is latched in that launcher window so a
+second click cannot inject the payload again. If an attempt fails, Load can be
+retried.
 
 The loader first attaches to a running `aimval-engine.exe`. Otherwise it launches
 openVaim and waits for the Native engine. If only an engine executable is

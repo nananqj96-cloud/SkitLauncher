@@ -14,6 +14,7 @@
 
 #include <d3d11.h>
 #include <dxgi1_2.h>
+#include <dxgi1_3.h>
 #include <imgui.h>
 #include <imgui_impl_dx11.h>
 #include <imgui_impl_win32.h>
@@ -324,6 +325,7 @@ static bool patch_vtable(void* object, UINT index, void* replacement, void** ori
         return find_vtable_original(object, index) != nullptr || (original && *original);
     }
     if (!remember_vtable_original(table, index, *slot)) return false;
+    // Do not install a hook without a registered original to call through.
     return write_pointer(slot, replacement, original);
 }
 
@@ -353,7 +355,7 @@ static void hook_iat_in_module(HMODULE module, const char* dll, const char* func
     }
 }
 
-static void install_iat_hooks() {
+static void install_input_iat_hooks() {
     HMODULE executable = GetModuleHandleW(nullptr);
     hook_iat_in_module(executable, "user32.dll", "GetRawInputData",
         reinterpret_cast<void*>(&hkGetRawInputData), reinterpret_cast<void**>(&originalGetRawInputData));
@@ -361,6 +363,10 @@ static void install_iat_hooks() {
         reinterpret_cast<void*>(&hkGetRawInputBuffer), reinterpret_cast<void**>(&originalGetRawInputBuffer));
     hook_iat_in_module(executable, "user32.dll", "PeekMessageW",
         reinterpret_cast<void*>(&hkPeekMessageW), reinterpret_cast<void**>(&originalPeekMessageW));
+}
+
+static void install_d3d_iat_hooks() {
+    HMODULE executable = GetModuleHandleW(nullptr);
     hook_iat_in_module(executable, "dxgi.dll", "CreateDXGIFactory1",
         reinterpret_cast<void*>(&hkCreateDXGIFactory1), reinterpret_cast<void**>(&originalCreateDXGIFactory1));
     hook_iat_in_module(executable, "d3d11.dll", "D3D11CreateDevice",
@@ -1169,7 +1175,7 @@ static void STDMETHODCALLTYPE hkUpdateSubresource(ID3D11DeviceContext* context,
     const auto original = reinterpret_cast<UpdateSubresource_t>(
         find_vtable_original(context, VT_UPDATESUBRESOURCE, reinterpret_cast<void*>(originalUpdateSubresource)));
     if (!original) return;
-    if (g_inImGui.load()) {
+    if (g_inImGui.load() || !source || !resource) {
         original(context, resource, subresource, box, source, rowPitch, depthPitch);
         return;
     }
@@ -1396,24 +1402,22 @@ static void patch_device_methods(ID3D11Device* device) {
 static HRESULT WINAPI hkD3D11CreateDevice(IDXGIAdapter* adapter, D3D_DRIVER_TYPE driverType,
     HMODULE software, UINT flags, const D3D_FEATURE_LEVEL* levels, UINT levelCount, UINT sdkVersion,
     ID3D11Device** device, D3D_FEATURE_LEVEL* featureLevel, ID3D11DeviceContext** immediateContext) {
+    if (!originalD3D11CreateDevice) return E_FAIL;
     const HRESULT result = originalD3D11CreateDevice(adapter, driverType, software, flags, levels,
         levelCount, sdkVersion, device, featureLevel, immediateContext);
     if (SUCCEEDED(result) && device && *device) {
         ID3D11Device* created = *device;
-        created->AddRef();
-        if (g_device) g_device->Release();
-        g_device = created;
-        patch_device_methods(g_device);
-
+        // Patch this device for the DXGI chain, but do not adopt it globally.
+        // openVaim's capture mirror creates a second device; the top-level
+        // swap chain will select the real game device later.
+        patch_device_methods(created);
         ID3D11DeviceContext* context = nullptr;
         created->GetImmediateContext(&context);
         if (context) {
-            if (g_context) g_context->Release();
-            // Keep the reference returned by GetImmediateContext in g_context.
-            g_context = context;
-            patch_context_methods(g_context);
-            patch_vtable(g_context, 0, reinterpret_cast<void*>(&hkContextQueryInterface),
+            patch_context_methods(context);
+            patch_vtable(context, 0, reinterpret_cast<void*>(&hkContextQueryInterface),
                 reinterpret_cast<void**>(&originalContextQueryInterface));
+            context->Release();
         }
         set_status_message("D3D11 device hooked");
     }
@@ -1425,7 +1429,8 @@ static HRESULT WINAPI hkD3D11CreateDevice(IDXGIAdapter* adapter, D3D_DRIVER_TYPE
 // ---------------------------------------------------------------------------
 static LRESULT WINAPI window_hook(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
     if (g_imguiReady && ImGui_ImplWin32_WndProcHandler(hwnd, message, wParam, lParam)) return 1;
-    return CallWindowProcW(g_originalWndProc, hwnd, message, wParam, lParam);
+    if (g_originalWndProc) return CallWindowProcW(g_originalWndProc, hwnd, message, wParam, lParam);
+    return DefWindowProcW(hwnd, message, wParam, lParam);
 }
 
 static void style_overlay() {
@@ -1738,6 +1743,9 @@ static void render_overlay() {
             return;
         }
         g_imguiReady = true;
+        // Do not run the input hooks during engine startup. Enable them only
+        // after the renderer and overlay are known to be initialized.
+        install_input_iat_hooks();
         set_status_message("ImGui overlay ready; press RShift");
     }
     ImGui_ImplDX11_NewFrame();
@@ -1786,19 +1794,32 @@ static HWND find_engine_window() {
     return search.found;
 }
 
-static void adopt_present_runtime(IDXGISwapChain* swapchain) {
+static void adopt_swapchain_device(IDXGISwapChain* swapchain) {
     if (!swapchain) return;
-    if (!g_swapchain) {
-        g_swapchain = swapchain;
-        g_swapchain->AddRef();
+    ID3D11Device* adopted = nullptr;
+    if (FAILED(swapchain->GetDevice(IID_ID3D11Device, reinterpret_cast<void**>(&adopted))) || !adopted) return;
+    if (g_imguiReady && g_device && g_device != adopted) {
+        // ImGui_ImplDX11 retains the device and context passed at initialization.
+        // Never replace those behind its back; keep the game alive and disable
+        // only the overlay if the engine recreates its renderer device.
+        adopted->Release();
+        g_imguiFailed = true;
+        g_imguiReady = false;
+        g_inImGui.store(false);
+        set_status_message("Renderer device changed; overlay disabled");
+        return;
     }
-    if (!g_device) {
-        ID3D11Device* adopted = nullptr;
-        if (SUCCEEDED(swapchain->GetDevice(IID_ID3D11Device, reinterpret_cast<void**>(&adopted)))) {
-            g_device = adopted;
-            patch_device_methods(g_device);
+    if (g_device != adopted) {
+        if (g_device) g_device->Release();
+        g_device = adopted; // GetDevice returned an owned reference.
+        if (g_context) {
+            g_context->Release();
+            g_context = nullptr;
         }
+    } else {
+        adopted->Release();
     }
+    if (g_device) patch_device_methods(g_device);
     if (g_device && !g_context) {
         ID3D11DeviceContext* adoptedContext = nullptr;
         g_device->GetImmediateContext(&adoptedContext);
@@ -1809,6 +1830,15 @@ static void adopt_present_runtime(IDXGISwapChain* swapchain) {
                 reinterpret_cast<void**>(&originalContextQueryInterface));
         }
     }
+}
+
+static void adopt_present_runtime(IDXGISwapChain* swapchain) {
+    if (!swapchain) return;
+    if (!g_swapchain) {
+        g_swapchain = swapchain;
+        g_swapchain->AddRef();
+    }
+    if (!g_device || !g_context) adopt_swapchain_device(swapchain);
     if (!g_hwnd) {
         g_hwnd = find_engine_window();
         if (g_hwnd && !g_originalWndProc) {
@@ -1818,12 +1848,39 @@ static void adopt_present_runtime(IDXGISwapChain* swapchain) {
     }
 }
 
+static bool is_overlay_window(HWND hwnd) {
+    if (!hwnd || !IsWindow(hwnd)) return false;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(hwnd, &pid);
+    if (pid != GetCurrentProcessId()) return false;
+    // openVaim's capture mirror is a WS_CHILD window. The real renderer window
+    // is top-level (WS_OVERLAPPEDWINDOW or WS_POPUP).
+    const LONG style = static_cast<LONG>(GetWindowLongPtrW(hwnd, GWL_STYLE));
+    return (style & WS_CHILD) == 0;
+}
+
+static bool is_overlay_swapchain(IDXGISwapChain* swapchain) {
+    if (!swapchain) return false;
+    DXGI_SWAP_CHAIN_DESC desc{};
+    if (FAILED(swapchain->GetDesc(&desc))) return false;
+    return is_overlay_window(desc.OutputWindow);
+}
+
 static HRESULT STDMETHODCALLTYPE hkPresent(IDXGISwapChain* swapchain, UINT sync, UINT flags) {
     const auto original = reinterpret_cast<Present_t>(
         find_vtable_original(swapchain, VT_PRESENT, reinterpret_cast<void*>(originalPresent)));
     if (!original) return E_FAIL;
-    adopt_present_runtime(swapchain);
-    render_overlay();
+    try {
+        if (is_overlay_swapchain(swapchain)) {
+            adopt_present_runtime(swapchain);
+            render_overlay();
+        }
+    } catch (...) {
+        // An overlay failure must never prevent the game's own Present.
+        g_inImGui.store(false);
+        g_imguiFailed = true;
+        g_imguiReady = false;
+    }
     return original(swapchain, sync, flags);
 }
 
@@ -1833,15 +1890,22 @@ static void patch_swapchain_present(IDXGISwapChain* swapchain) {
     patch_vtable(swapchain, VT_PRESENT, reinterpret_cast<void*>(&hkPresent), presentOriginal);
 }
 
+static bool is_swapchain_interface(REFIID id) {
+    return IsEqualIID(id, IID_IDXGISwapChain) || IsEqualIID(id, IID_IDXGISwapChain1) ||
+        IsEqualIID(id, IID_IDXGISwapChain2);
+}
+
 static HRESULT STDMETHODCALLTYPE hkSwapChainQueryInterface(IDXGISwapChain* swapchain,
     REFIID id, void** output) {
     const auto original = reinterpret_cast<SwapChainQueryInterface_t>(
         find_vtable_original(swapchain, 0, reinterpret_cast<void*>(originalSwapChainQueryInterface)));
     if (!original) return E_FAIL;
     const HRESULT result = original(swapchain, id, output);
-    if (SUCCEEDED(result) && output && *output) {
+    if (SUCCEEDED(result) && output && *output && is_swapchain_interface(id) &&
+        is_overlay_swapchain(static_cast<IDXGISwapChain*>(*output))) {
         // openVaim queries IDXGISwapChain2 immediately after creating the
-        // IDXGISwapChain1 returned by CreateSwapChainForHwnd.
+        // IDXGISwapChain1 returned by CreateSwapChainForHwnd. Do not adopt the
+        // hidden capture-mirror swap chain or cast unrelated QI results.
         patch_swapchain_present(static_cast<IDXGISwapChain*>(*output));
     }
     return result;
@@ -1854,30 +1918,14 @@ static HRESULT STDMETHODCALLTYPE hkCreateSwapChainForHwnd(IDXGIFactory2* factory
         find_vtable_original(factory, VT_CREATESWAPCHAINFORHWND, reinterpret_cast<void*>(originalCreateSwapChainForHwnd)));
     if (!original) return E_FAIL;
     const HRESULT result = original(factory, device, hwnd, desc, fullscreen, output, swapchain);
-    if (SUCCEEDED(result) && swapchain && *swapchain) {
+    if (SUCCEEDED(result) && swapchain && *swapchain && is_overlay_window(hwnd)) {
+        if (g_swapchain) g_swapchain->Release();
         g_swapchain = *swapchain;
         g_swapchain->AddRef();
         g_hwnd = hwnd;
-        // If the device-creation IAT was already past when injection happened,
-        // adopt the device from the swapchain instead of giving up on the overlay.
-        if (!g_device) {
-            ID3D11Device* adopted = nullptr;
-            if (SUCCEEDED(g_swapchain->GetDevice(IID_ID3D11Device, reinterpret_cast<void**>(&adopted)))) {
-                g_device = adopted; // GetDevice returns an owned reference.
-                patch_device_methods(g_device);
-            }
-        }
-        if (g_device && !g_context) {
-            ID3D11DeviceContext* adoptedContext = nullptr;
-            g_device->GetImmediateContext(&adoptedContext);
-            if (adoptedContext) {
-                // Keep the reference returned by GetImmediateContext in g_context.
-                g_context = adoptedContext;
-                patch_context_methods(g_context);
-                patch_vtable(g_context, 0, reinterpret_cast<void*>(&hkContextQueryInterface),
-                    reinterpret_cast<void**>(&originalContextQueryInterface));
-            }
-        }
+        // Select the device from this top-level swap chain. This also replaces
+        // any provisional device created by the capture-mirror thread.
+        adopt_swapchain_device(g_swapchain);
         patch_swapchain_present(g_swapchain);
         patch_vtable(g_swapchain, 0, reinterpret_cast<void*>(&hkSwapChainQueryInterface),
             reinterpret_cast<void**>(&originalSwapChainQueryInterface));
@@ -1891,6 +1939,7 @@ static HRESULT STDMETHODCALLTYPE hkCreateSwapChainForHwnd(IDXGIFactory2* factory
 }
 
 static HRESULT WINAPI hkCreateDXGIFactory1(REFIID id, void** factory) {
+    if (!originalCreateDXGIFactory1) return E_FAIL;
     const HRESULT result = originalCreateDXGIFactory1(id, factory);
     if (SUCCEEDED(result) && factory && *factory) {
         patch_factory_methods(*factory);
@@ -1906,8 +1955,8 @@ static DWORD WINAPI payload_thread(LPVOID) {
     QueryPerformanceCounter(&g_lastPresent);
     QueryPerformanceCounter(&g_lastOverlay);
     initialize_shared_state();
-    install_iat_hooks();
-    set_status_message("Hooks installed; waiting for D3D11");
+    install_d3d_iat_hooks();
+    set_status_message("D3D hooks installed; waiting for D3D11");
     return 0;
 }
 
