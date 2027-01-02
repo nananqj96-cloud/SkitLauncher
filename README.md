@@ -89,6 +89,6 @@ malware. See `NOTICE.md` and the built-in terms.
 ## Release build
 
 `.github/workflows/release.yml` runs the tests and builds a one-file Windows
-x64 executable on `windows-latest`. A manual workflow run publishes a zip and
-SHA-256 file to the corresponding GitHub release. The repository's GitHub
+x64 executable on `windows-latest`. A manual workflow run publishes the raw
+`.exe`, a zip, and SHA-256 files to the corresponding GitHub release. The repository's GitHub
 Actions permissions must allow `contents: write` for release publishing.
